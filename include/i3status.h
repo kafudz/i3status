@@ -75,11 +75,9 @@ extern char *pct_mark;
     if (BEGINS_WITH(current, name)) \
     with(cfg_t *, sec, cfg_section = cfg_getsec(cfg, name)) if (sec != NULL)
 
-/* If the order entry is just the bare module name (no title), `title` is the
- * empty string instead of pointing past the end of the entry. */
-#define CASE_SEC_TITLE(name)                                                                \
-    if (BEGINS_WITH(current, name))                                                         \
-    with(const char *, title, current[strlen(name)] == '\0' ? current + strlen(name) : current + strlen(name) + 1) \
+#define CASE_SEC_TITLE(name)                              \
+    if (BEGINS_WITH(current, name))                       \
+    with(const char *, title, current + strlen(name) + 1) \
         with(cfg_t *, sec, cfg_section = cfg_gettsec(cfg, name, title)) if (sec != NULL)
 
 /* Macro which any plugin can use to output the full_text part (when the output
@@ -169,32 +167,39 @@ extern char *pct_mark;
         }                                                                     \
     } while (0)
 
+/*
+ * Emit the i3bar "instance" field for the current module.
+ *
+ * The argument is evaluated exactly once and cached in a `const char *`
+ * local, then cast appropriately for each use:
+ *   - yajl_gen_string() takes const unsigned char *
+ *   - strlen()          takes const char *
+ *
+ * Casting at the *call site* cannot fix this: it satisfies one use and
+ * breaks the other under -Wpointer-sign.  The cast must be per-use, which
+ * is only possible inside the macro.  This also avoids double evaluation
+ * of the argument if the caller passes a function call or a compound
+ * expression.
+ *
+ * Wrapped in do/while(0) so the macro behaves like a single statement
+ * inside if/else bodies.
+ */
 #define INSTANCE(instance)                                                                         \
     do {                                                                                           \
         if (output_format == O_I3BAR) {                                                            \
+            const char *_i3s_instance = (instance);                                                \
             yajl_gen_string(ctx->json_gen, (const unsigned char *)"instance", strlen("instance")); \
-            yajl_gen_string(ctx->json_gen, (const unsigned char *)instance, strlen(instance));     \
+            yajl_gen_string(ctx->json_gen, (const unsigned char *)_i3s_instance,                   \
+                            strlen(_i3s_instance));                                                \
         }                                                                                          \
     } while (0)
 
-/* Appends a string to the output buffer without ever writing past its end.
- * Over-long input is truncated, and the buffer is always NUL-terminated. */
-#define OUTPUT_STRING(str)                                                    \
-    do {                                                                      \
-        const char *_str = (str);                                             \
-        const size_t _used = (size_t)(outwalk - ctx->buf);                    \
-        if (_used < ctx->buflen) {                                            \
-            const size_t _room = ctx->buflen - _used - 1;                     \
-            size_t _len = strlen(_str);                                       \
-            if (_len > _room)                                                 \
-                _len = _room;                                                 \
-            memcpy(outwalk, _str, _len);                                      \
-            outwalk += _len;                                                  \
-            *outwalk = '\0';                                                  \
-        }                                                                     \
+#define OUTPUT_FORMATTED                                             \
+    do {                                                             \
+        const size_t remaining = ctx->buflen - (outwalk - ctx->buf); \
+        strncpy(outwalk, formatted, remaining);                      \
+        outwalk += strlen(formatted);                                \
     } while (0)
-
-#define OUTPUT_FORMATTED OUTPUT_STRING(formatted)
 
 /*
  * The "min_width" module option may either be defined as a string or a number.
@@ -218,7 +223,7 @@ void print_separator(const char *separator);
 char *color(const char *colorstr);
 char *endcolor() __attribute__((pure));
 void reset_cursor(void);
-void maybe_escape_markup(const char *text, char *buffer, size_t size);
+void maybe_escape_markup(char *text, char *buffer, size_t size);
 
 char *rtrim(const char *s);
 char *ltrim(const char *s);
@@ -431,10 +436,6 @@ typedef struct {
     const size_t buflen;
     const char *fmt;
     const char *fmt_muted;
-    const char *icon_muted;
-    const char *icon_low;
-    const char *icon_medium;
-    const char *icon_high;
     const char *device;
     const char *mixer;
     int mixer_idx;
