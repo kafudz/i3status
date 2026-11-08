@@ -5,11 +5,9 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdint.h>
-#include <stdbool.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
-
 #if defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__) || defined(__DragonFly__) || defined(__APPLE__)
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -17,14 +15,16 @@
 #else
 #include <mntent.h>
 #endif
-
 #include <yajl/yajl_gen.h>
 #include <yajl/yajl_version.h>
+
 #include "i3status.h"
 
 #define STRING_SIZE 20
+
 #define BINARY_BASE UINT64_C(1024)
 #define DECIMAL_BASE UINT64_C(1000)
+
 #define MAX_EXPONENT 4
 
 static const char *const iec_symbols[MAX_EXPONENT + 1] = {"", "Ki", "Mi", "Gi", "Ti"};
@@ -33,6 +33,7 @@ static const char *const custom_symbols[MAX_EXPONENT + 1] = {"", "K", "M", "G", 
 
 /*
  * Formats bytes according to the given base and set of symbols.
+ *
  */
 static int format_bytes(char *outwalk, uint64_t bytes, uint64_t base, const char *const symbols[]) {
     double size = bytes;
@@ -46,6 +47,7 @@ static int format_bytes(char *outwalk, uint64_t bytes, uint64_t base, const char
 
 /*
  * Prints the given amount of bytes in a human readable manner.
+ *
  */
 static int print_bytes_human(char *outwalk, uint64_t bytes, const char *prefix_type) {
     if (strcasecmp(prefix_type, "decimal") == 0) {
@@ -58,7 +60,17 @@ static int print_bytes_human(char *outwalk, uint64_t bytes, const char *prefix_t
 }
 
 /*
+ * Returns part as a percentage of total. Some filesystems (and a path that is
+ * not mounted) report zero blocks, which must not turn into a division by zero.
+ *
+ */
+static double percentage_of(uint64_t part, uint64_t total) {
+    return total == 0 ? 0.0 : 100.0 * (double)part / (double)total;
+}
+
+/*
  * Determines whether remaining bytes are below given threshold.
+ *
  */
 #if defined(__DragonFly__) || defined(__APPLE__)
 static bool below_threshold(struct statfs buf, const char *prefix_type, const char *threshold_type, const double low_threshold) {
@@ -66,9 +78,9 @@ static bool below_threshold(struct statfs buf, const char *prefix_type, const ch
 static bool below_threshold(struct statvfs buf, const char *prefix_type, const char *threshold_type, const double low_threshold) {
 #endif
     if (strcasecmp(threshold_type, "percentage_free") == 0) {
-        return 100.0 * (double)buf.f_bfree / (double)buf.f_blocks < low_threshold;
+        return percentage_of(buf.f_bfree, buf.f_blocks) < low_threshold;
     } else if (strcasecmp(threshold_type, "percentage_avail") == 0) {
-        return 100.0 * (double)buf.f_bavail / (double)buf.f_blocks < low_threshold;
+        return percentage_of(buf.f_bavail, buf.f_blocks) < low_threshold;
     } else if (strcasecmp(threshold_type, "bytes_free") == 0) {
 #if defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__) || defined(__DragonFly__) || defined(__APPLE__)
         return (double)buf.f_bsize * (double)buf.f_bfree < low_threshold;
@@ -119,6 +131,7 @@ static bool below_threshold(struct statvfs buf, const char *prefix_type, const c
 /*
  * Does a statvfs and prints either free, used or total amounts of bytes in a
  * human readable manner.
+ *
  */
 void print_disk_info(disk_info_ctx_t *ctx) {
     const char *selected_format = ctx->format;
@@ -130,16 +143,24 @@ void print_disk_info(disk_info_ctx_t *ctx) {
 
 #if defined(__DragonFly__) || defined(__APPLE__)
     struct statfs buf;
+
     if (statfs(ctx->path, &buf) == -1)
         return;
+
     mounted = true;
 #elif defined(__NetBSD__) || defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__)
     struct statvfs buf;
+
     if (statvfs(ctx->path, &buf) == -1)
         return;
+
     mounted = true;
 #else
+    /* Start from zero: if statvfs() fails below, the (unused) values must at
+     * least be well-defined rather than uninitialised stack contents. */
     struct statvfs buf;
+    memset(&buf, 0, sizeof(buf));
+
     if (statvfs(ctx->path, &buf) == -1) {
         /* If statvfs errors, e.g., due to the path not existing,
          * we consider the device not mounted. */
@@ -148,7 +169,6 @@ void print_disk_info(disk_info_ctx_t *ctx) {
         char *sanitized = sstrdup(ctx->path);
         if (strlen(sanitized) > 1 && sanitized[strlen(sanitized) - 1] == '/')
             sanitized[strlen(sanitized) - 1] = '\0';
-        
         FILE *mntentfile = setmntent("/etc/mtab", "r");
         if (mntentfile == NULL) {
             mntentfile = setmntent("/proc/mounts", "r");
@@ -157,6 +177,7 @@ void print_disk_info(disk_info_ctx_t *ctx) {
             fprintf(stderr, "i3status: files /etc/mtab and /proc/mounts aren't accessible\n");
         } else {
             struct mntent *m;
+
             while ((m = getmntent(mntentfile)) != NULL) {
                 if (strcmp(m->mnt_dir, sanitized) == 0) {
                     mounted = true;
@@ -200,11 +221,10 @@ void print_disk_info(disk_info_ctx_t *ctx) {
     print_bytes_human(string_total, (uint64_t)buf.f_frsize * (uint64_t)buf.f_blocks, ctx->prefix_type);
     print_bytes_human(string_avail, (uint64_t)buf.f_frsize * (uint64_t)buf.f_bavail, ctx->prefix_type);
 #endif
-
-    snprintf(string_percentage_free, STRING_SIZE, "%.01f%s", 100.0 * (double)buf.f_bfree / (double)buf.f_blocks, pct_mark);
-    snprintf(string_percentage_used_of_avail, STRING_SIZE, "%.01f%s", 100.0 * (double)(buf.f_blocks - buf.f_bavail) / (double)buf.f_blocks, pct_mark);
-    snprintf(string_percentage_used, STRING_SIZE, "%.01f%s", 100.0 * (double)(buf.f_blocks - buf.f_bfree) / (double)buf.f_blocks, pct_mark);
-    snprintf(string_percentage_avail, STRING_SIZE, "%.01f%s", 100.0 * (double)buf.f_bavail / (double)buf.f_blocks, pct_mark);
+    snprintf(string_percentage_free, STRING_SIZE, "%.01f%s", percentage_of(buf.f_bfree, buf.f_blocks), pct_mark);
+    snprintf(string_percentage_used_of_avail, STRING_SIZE, "%.01f%s", percentage_of(buf.f_blocks - buf.f_bavail, buf.f_blocks), pct_mark);
+    snprintf(string_percentage_used, STRING_SIZE, "%.01f%s", percentage_of(buf.f_blocks - buf.f_bfree, buf.f_blocks), pct_mark);
+    snprintf(string_percentage_avail, STRING_SIZE, "%.01f%s", percentage_of(buf.f_bavail, buf.f_blocks), pct_mark);
 
     placeholder_t placeholders[] = {
         {.name = "%free", .value = string_free},
@@ -214,8 +234,7 @@ void print_disk_info(disk_info_ctx_t *ctx) {
         {.name = "%percentage_free", .value = string_percentage_free},
         {.name = "%percentage_used_of_avail", .value = string_percentage_used_of_avail},
         {.name = "%percentage_used", .value = string_percentage_used},
-        {.name = "%percentage_avail", .value = string_percentage_avail}
-    };
+        {.name = "%percentage_avail", .value = string_percentage_avail}};
 
     const size_t num = sizeof(placeholders) / sizeof(placeholder_t);
     char *formatted = format_placeholders(selected_format, &placeholders[0], num);

@@ -2,16 +2,16 @@
 #include <config.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <ifaddrs.h>
-
 #if defined(__OpenBSD__) || defined(__DragonFly__)
 #include <sys/types.h>
 #include <sys/sockio.h>
 #include <sys/ioctl.h>
 #include <net/if.h>
 #endif
-
 #if defined(__OpenBSD__)
 #include <net80211/ieee80211.h>
 #include <net80211/ieee80211_ioctl.h>
@@ -43,14 +43,21 @@ static bool sysfs_devtype(char *dest, size_t n, const char *ifnam) {
         char *s;
 
         slen = strlen(buf);
+        if (slen == 0)
+            continue;
         /* Line is too long to fit in the buffer */
         if (buf[slen - 1] != '\n' && !feof(fp))
             break;
         if ((s = strchr(buf, '='))) {
-            if (strncmp(buf, "DEVTYPE", s - buf))
+            /* The whole key has to be "DEVTYPE", not just a prefix of it. */
+            if ((size_t)(s - buf) != strlen("DEVTYPE") || strncmp(buf, "DEVTYPE", s - buf))
                 continue;
-            buf[slen - 1] = '\0';
-            strncpy(dest, ++s, n);
+            /* Only strip a newline that is really there: the last line of
+             * the file may not have one. */
+            if (buf[slen - 1] == '\n')
+                buf[slen - 1] = '\0';
+            /* strncpy() does not terminate the result when it is truncated. */
+            snprintf(dest, n, "%s", s + 1);
             break;
         }
     }
@@ -78,11 +85,11 @@ static bool is_virtual(const char *ifname) {
 static net_type_t iface_type(const char *ifname) {
 #if defined(__OpenBSD__)
     /*
-     * First determine if the device is a wireless device by trying two ioctl(2)
+     *First determine if the device is a wireless device by trying two ioctl(2)
      * commands against it. If either succeeds we can be sure it's a wireless
      * device.
      * Otherwise we try another ioctl(2) to determine the interface media. If that
-     * fails it's not an ethernet device either.
+     * fails it's not an ethernet device eiter.
      */
     struct ifreq ifr;
     struct ieee80211_bssid bssid;
@@ -90,23 +97,19 @@ static net_type_t iface_type(const char *ifname) {
 #elif defined(__DragonFly__)
     struct ieee80211req ifr;
 #endif
-
 #if defined(__OpenBSD__) || defined(__DragonFly__)
     struct ifmediareq ifmr;
     int s;
 #endif
-
 #if defined(__OpenBSD__)
     int ibssid, inwid;
 #endif
-
 #if defined(__OpenBSD__) || defined(__DragonFly__)
     if ((s = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
         return NET_TYPE_OTHER;
 
     memset(&ifr, 0, sizeof(ifr));
 #endif
-
 #if defined(__OpenBSD__)
     ifr.ifr_data = (caddr_t)&nwid;
     (void)strlcpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name));
@@ -128,7 +131,6 @@ static net_type_t iface_type(const char *ifname) {
         return NET_TYPE_WIRELESS;
     }
 #endif
-
 #if defined(__OpenBSD__) || defined(__DragonFly__)
     (void)memset(&ifmr, 0, sizeof(ifmr));
     (void)strlcpy(ifmr.ifm_name, ifname, sizeof(ifmr.ifm_name));
@@ -166,20 +168,20 @@ const char *first_eth_interface(const net_type_t type) {
     struct ifaddrs *ifaddr, *addrp;
     net_type_t iftype;
 
-    getifaddrs(&ifaddr);
-
-    if (ifaddr == NULL)
+    /* On failure the pointer is left undefined, so the result has to be
+     * checked rather than the pointer. */
+    if (getifaddrs(&ifaddr) == -1 || ifaddr == NULL)
         return NULL;
 
     free(interface);
     interface = NULL;
-    
-    for (addrp = ifaddr; addrp != NULL; addrp = addrp->ifa_next) {
+    for (addrp = ifaddr;
+         addrp != NULL;
+         addrp = addrp->ifa_next) {
         if (strncasecmp(LOOPBACK_DEV, addrp->ifa_name, strlen(LOOPBACK_DEV)) == 0)
             continue;
         if (addrp->ifa_addr == NULL)
             continue;
-            
 #ifdef __OpenBSD__
         if (addrp->ifa_addr->sa_family != AF_LINK)
             continue;
@@ -190,15 +192,13 @@ const char *first_eth_interface(const net_type_t type) {
             addrp->ifa_addr->sa_family != AF_INET6)
             continue;
 #endif /* !__OpenBSD__ */
-        
         // Skip this interface if it is a wireless interface.
         iftype = iface_type(addrp->ifa_name);
         if (iftype != type)
             continue;
         if (is_virtual(addrp->ifa_name))
             continue;
-            
-        interface = strdup(addrp->ifa_name);
+        interface = sstrdup(addrp->ifa_name);
         break;
     }
 
