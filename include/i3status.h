@@ -366,6 +366,18 @@ typedef struct {
     char *buf;
     const size_t buflen;
     const char *title;
+    const char *format_up;
+    const char *format_down;
+    int timeout_ms;
+} networkmanager_ctx_t;
+
+void print_networkmanager(networkmanager_ctx_t *ctx);
+
+typedef struct {
+    yajl_gen json_gen;
+    char *buf;
+    const size_t buflen;
+    const char *title;
     const char *pidfile;
     const char *format;
     const char *format_down;

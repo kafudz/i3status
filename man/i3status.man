@@ -63,6 +63,7 @@ order += "run_watch VPNC"
 order += "path_exists VPN"
 order += "wireless wlan0"
 order += "ethernet eth0"
+order += "networkmanager"
 order += "battery 0"
 order += "cpu_temperature 0"
 order += "brightness"
@@ -79,6 +80,11 @@ wireless wlan0 {
 ethernet eth0 {
         format_up = "E: %ip (%speed)"
         format_down = "E: down"
+}
+
+networkmanager {
+        format_up = "NM: %connectivity (%connection)"
+        format_down = "NM: %state"
 }
 
 battery 0 {
@@ -357,6 +363,55 @@ network interface found on the system (excluding devices starting with "lo").
 *Example format_up*: +E: %ip (%speed)+
 
 *Example format_down*: +E: down+
+
+=== NetworkManager
+
+Reports the state of the system-wide NetworkManager daemon. The module queries
+NetworkManager over the system D-Bus, so no helper process is needed. If the
+bus or NetworkManager is unavailable, +format_down+ is shown and the block is
+colored +color_bad+ instead of terminating i3status.
+
+A globally routed connection is reported as +color_good+. Connecting,
+connected-local, connected-site, captive portal and limited-connectivity
+states are reported as +color_degraded+; everything else uses +format_down+.
+
+The +timeout+ option bounds each D-Bus call in milliseconds (default 1000,
+clamped to the range 50..5000). Lower it if you need a strictly bounded status
+line update.
+
+The following placeholders are available:
+
++%state+::
+NetworkManager state: +unknown+, +asleep+, +disconnected+,
++disconnecting+, +connecting+, +connected (local)+, +connected (site)+ or
++connected (global)+. +unavailable+ is used when D-Bus cannot be reached.
++%connectivity+::
++unknown+, +none+, +portal+, +limited+ or +full+.
++%connection+::
+Name (ID) of the primary active connection, for example the SSID. Empty when
+there is no primary connection.
++%type+::
+Type of the primary active connection, for example +802-11-wireless+ or
++802-3-ethernet+.
++%device+::
+Kernel interface name of the first device of the primary connection.
++%connection_state+::
+State of the primary active connection: +unknown+, +activating+,
++activated+, +deactivating+ or +deactivated+.
++%metered+::
++unknown+, +no+, +yes+, +guess_yes+ or +guess_no+.
++%title+::
+The module name (+networkmanager+).
+
+*Example order*: +networkmanager+
+
+*Example format_up*: +NM: %connectivity (%connection) on %device+
+
+*Example format_down*: +NM: %state+
+
+This module is only available when i3status was built with libdbus-1. When
+built without it, the configuration section is still accepted and the module
+reports itself as unavailable.
 
 === Battery
 

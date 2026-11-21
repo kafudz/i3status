@@ -308,6 +308,17 @@ int main(int argc, char *argv[]) {
         CFG_CUSTOM_SEP_BLOCK_WIDTH_OPT,
         CFG_END()};
 
+    cfg_opt_t networkmanager_opts[] = {
+        CFG_STR("format_up", "NM: %connectivity (%connection)", CFGF_NONE),
+        CFG_STR("format_down", "NM: %state", CFGF_NONE),
+        CFG_INT("timeout", 1000, CFGF_NONE),
+        CFG_CUSTOM_ALIGN_OPT,
+        CFG_CUSTOM_COLOR_OPTS,
+        CFG_CUSTOM_MIN_WIDTH_OPT,
+        CFG_CUSTOM_SEPARATOR_OPT,
+        CFG_CUSTOM_SEP_BLOCK_WIDTH_OPT,
+        CFG_END()};
+
     cfg_opt_t ipv6_opts[] = {
         CFG_STR("format_up", "%ip", CFGF_NONE),
         CFG_STR("format_down", "no IPv6", CFGF_NONE),
@@ -481,6 +492,7 @@ int main(int argc, char *argv[]) {
         CFG_SEC("path_exists", path_exists_opts, CFGF_TITLE | CFGF_MULTI),
         CFG_SEC("wireless", wireless_opts, CFGF_TITLE | CFGF_MULTI),
         CFG_SEC("ethernet", ethernet_opts, CFGF_TITLE | CFGF_MULTI),
+        CFG_SEC("networkmanager", networkmanager_opts, CFGF_NONE),
         CFG_SEC("battery", battery_opts, CFGF_TITLE | CFGF_MULTI),
         CFG_SEC("cpu_temperature", temp_opts, CFGF_TITLE | CFGF_MULTI),
         CFG_SEC("disk", disk_opts, CFGF_TITLE | CFGF_MULTI),
@@ -760,6 +772,20 @@ int main(int argc, char *argv[]) {
                     .format_down = cfg_getstr(sec, "format_down"),
                 };
                 print_eth_info(&ctx);
+                SEC_CLOSE_MAP;
+            }
+
+            CASE_SEC("networkmanager") {
+                SEC_OPEN_MAP("networkmanager");
+                networkmanager_ctx_t ctx = {
+                    .json_gen = json_gen,
+                    .buf = buffer,
+                    .buflen = sizeof(buffer),
+                    .title = "networkmanager",
+                    .format_up = cfg_getstr(sec, "format_up"),
+                    .format_down = cfg_getstr(sec, "format_down"),
+                    .timeout_ms = cfg_getint(sec, "timeout")};
+                print_networkmanager(&ctx);
                 SEC_CLOSE_MAP;
             }
 

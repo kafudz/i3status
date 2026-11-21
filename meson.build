@@ -51,6 +51,13 @@ if get_option('pulseaudio')
   cdata.set('HAS_PULSEAUDIO', 1)
 endif
 
+# The NetworkManager module uses libdbus-1 directly. It is optional so that
+# i3status stays buildable on systems without a system bus (e.g. BSD).
+dbus_dep = dependency('dbus-1', required: false)
+if dbus_dep.found()
+  cdata.set('HAVE_NETWORKMANAGER', 1)
+endif
+
 # Instead of generating config.h directly, make vcs_tag generate it so that
 # @VCS_TAG@ is replaced.
 config_h_in = configure_file(
@@ -137,6 +144,7 @@ endif
 if meson.version().version_compare('>=0.53')
   summary('build manpages (-Dmans)', get_option('mans'))
   summary('build pulseaudio support (-Dpulseaudio)', get_option('pulseaudio'))
+summary('NetworkManager module (libdbus-1)', dbus_dep.found())
 endif
 
 # Required for e.g. struct ucred to be defined as per unix(7).
@@ -167,6 +175,7 @@ i3status_srcs = [
   'src/print_ipv6_addr.c',
   'src/print_load.c',
   'src/print_mem.c',
+  'src/print_networkmanager.c',
   'src/print_path_exists.c',
   'src/print_run_watch.c',
   'src/print_time.c',
@@ -186,6 +195,10 @@ i3status_deps = [
   yajl_dep,
   config_h,
 ]
+
+if dbus_dep.found()
+  i3status_deps += [dbus_dep]
+endif
 
 if get_option('pulseaudio')
   pulse_dep = dependency('libpulse', method: 'pkg-config')
