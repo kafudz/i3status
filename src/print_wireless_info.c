@@ -69,6 +69,9 @@
 #include "i3status.h"
 
 #define STRING_SIZE 60
+/* Pango escaping can expand a single character to up to six bytes (&quot;),
+ * so a 32-byte ESSID needs considerably more room than STRING_SIZE. */
+#define ESSID_STRING_SIZE 256
 
 #define WIRELESS_INFO_FLAG_HAS_ESSID (1 << 0)
 #define WIRELESS_INFO_FLAG_HAS_QUALITY (1 << 1)
@@ -171,6 +174,7 @@ static int gwi_sta_cb(struct nl_msg *msg, void *data) {
     struct nlattr *rinfo[NL80211_RATE_INFO_MAX + 1];
     static struct nla_policy stats_policy[NL80211_STA_INFO_MAX + 1] = {
         [NL80211_STA_INFO_RX_BITRATE] = {.type = NLA_NESTED},
+        [NL80211_STA_INFO_SIGNAL] = {.type = NLA_U8},
     };
 
     static struct nla_policy rate_policy[NL80211_RATE_INFO_MAX + 1] = {
@@ -244,7 +248,8 @@ static int gwi_scan_cb(struct nl_msg *msg, void *data) {
         status != NL80211_BSS_STATUS_IBSS_JOINED)
         return NL_SKIP;
 
-    if (bss[NL80211_BSS_BSSID] == NULL)
+    if (bss[NL80211_BSS_BSSID] == NULL ||
+        nla_len(bss[NL80211_BSS_BSSID]) < ETH_ALEN)
         return NL_SKIP;
 
     memcpy(info->bssid, nla_data(bss[NL80211_BSS_BSSID]), ETH_ALEN);
@@ -578,7 +583,7 @@ void print_wireless_info(wireless_info_ctx_t *ctx) {
     char string_quality[STRING_SIZE] = {'\0'};
     char string_signal[STRING_SIZE] = {'\0'};
     char string_noise[STRING_SIZE] = {'\0'};
-    char string_essid[STRING_SIZE] = {'\0'};
+    char string_essid[ESSID_STRING_SIZE] = {'\0'};
     char string_frequency[STRING_SIZE] = {'\0'};
     char string_ip[STRING_SIZE] = {'\0'};
     char string_bitrate[STRING_SIZE] = {'\0'};
@@ -612,10 +617,10 @@ void print_wireless_info(wireless_info_ctx_t *ctx) {
 
 #ifdef IW_ESSID_MAX_SIZE
     if (info.flags & WIRELESS_INFO_FLAG_HAS_ESSID)
-        maybe_escape_markup(info.essid, string_essid, STRING_SIZE);
+        maybe_escape_markup(info.essid, string_essid, sizeof(string_essid));
     else
 #endif
-        snprintf(string_essid, STRING_SIZE, "?");
+        snprintf(string_essid, sizeof(string_essid), "?");
 
     if (info.flags & WIRELESS_INFO_FLAG_HAS_FREQUENCY)
         snprintf(string_frequency, STRING_SIZE, "%1.1f GHz", info.frequency / 1e9);

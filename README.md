@@ -45,13 +45,14 @@ i3status has the following dependencies:
   * meson (compile-time only dependency)
   * asciidoc (only for the documentation)
   * libpulse-dev (for getting the current volume using PulseAudio)
+ * libdbus-1-dev (optional, for the NetworkManager module)
 
 On Debian-based systems, the following line installs all requirements,
 including the wireless library used by the network module:
 
 ```bash
 sudo apt-get install libconfuse-dev libyajl-dev libasound2-dev libiw-dev \
-  asciidoc libpulse-dev libnl-genl-3-dev meson
+  asciidoc libpulse-dev libnl-genl-3-dev libdbus-1-dev meson
 ```
 Note: autoconf is no longer needed — the build system moved to Meson.
 

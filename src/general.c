@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <glob.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <sys/stat.h>
 
 #include "i3status.h"
@@ -36,7 +37,10 @@ bool slurp(const char *filename, char *destination, int size) {
     if ((fd = open(filename, O_RDONLY)) == -1)
         return false;
 
-    ssize_t n = read(fd, destination, size - 1);
+    ssize_t n;
+    do {
+        n = read(fd, destination, size - 1);
+    } while (n == -1 && errno == EINTR);
     if (n != -1)
         destination[n] = '\0';
     (void)close(fd);
@@ -54,6 +58,9 @@ char *resolve_tilde(const char *path) {
     glob_t globbuf;
     char *head, *result = NULL;
     const char *tail;
+
+    if (path == NULL)
+        return NULL;
 
     memset(&globbuf, 0, sizeof(globbuf));
 
@@ -103,6 +110,8 @@ void *scalloc(size_t size) {
  */
 char *skip_character(char *input, char character, int amount) {
     char *walk;
+    if (input == NULL)
+        return NULL;
     size_t len = strlen(input);
     int blanks = 0;
 
