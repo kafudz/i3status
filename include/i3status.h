@@ -84,20 +84,20 @@ extern char *pct_mark;
 
 /* Appends a string to the output buffer without ever writing past its end.
  * Over-long input is truncated, and the buffer is always NUL-terminated. */
-#define OUTPUT_STRING(str)                                                    \
-    do {                                                                      \
-        const char *_str = (str);                                             \
-        const size_t _used = (size_t)(outwalk - ctx->buf);                    \
-        if (_used < ctx->buflen) {                                            \
-            const size_t _room = ctx->buflen - _used - 1;                     \
-            size_t _len = (_str != NULL) ? strlen(_str) : 0;                  \
-            if (_len > _room)                                                 \
-                _len = utf8_truncate_len(_str, _room);                        \
-            if (_len > 0)                                                     \
-                memcpy(outwalk, _str, _len);                                  \
-            outwalk += _len;                                                  \
-            *outwalk = '\0';                                                  \
-        }                                                                     \
+#define OUTPUT_STRING(str)                                   \
+    do {                                                     \
+        const char *_str = (str);                            \
+        const size_t _used = (size_t)(outwalk - ctx->buf);   \
+        if (_used < ctx->buflen) {                           \
+            const size_t _room = ctx->buflen - _used - 1;    \
+            size_t _len = (_str != NULL) ? strlen(_str) : 0; \
+            if (_len > _room)                                \
+                _len = utf8_truncate_len(_str, _room);       \
+            if (_len > 0)                                    \
+                memcpy(outwalk, _str, _len);                 \
+            outwalk += _len;                                 \
+            *outwalk = '\0';                                 \
+        }                                                    \
     } while (0)
 
 /* Macro which any plugin can use to output the full_text part (when the output
@@ -182,11 +182,20 @@ extern char *pct_mark;
         }                                                                                        \
     } while (0)
 
-#define END_COLOR                                                                          \
-    do {                                                                                   \
-        if (cfg_getbool(cfg_general, "colors") && output_format != O_I3BAR) {               \
-            OUTPUT_STRING(endcolor());                                                     \
-        }                                                                                  \
+/* The closing tag must not get lost when the buffer is full, or the color would
+ * spill over into everything that follows. Text is cut to make room. */
+#define END_COLOR                                                             \
+    do {                                                                      \
+        if (cfg_getbool(cfg_general, "colors") && output_format != O_I3BAR) { \
+            const char *_end = endcolor();                                    \
+            const size_t _end_len = strlen(_end);                             \
+            if (_end_len < ctx->buflen &&                                     \
+                (size_t)(outwalk - ctx->buf) + _end_len >= ctx->buflen) {     \
+                const size_t _keep = ctx->buflen - _end_len - 1;              \
+                outwalk = ctx->buf + utf8_truncate_len(ctx->buf, _keep);      \
+            }                                                                 \
+            OUTPUT_STRING(_end);                                              \
+        }                                                                     \
     } while (0)
 
 /*

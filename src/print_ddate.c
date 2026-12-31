@@ -96,6 +96,35 @@ struct disc_time *get_ddate(struct tm *current_tm) {
     return &dt;
 }
 
+/*
+ * Handles %{ and %} in the format: on St. Tib's Day, they and everything in
+ * between are replaced by its name, on all other days only the markers are
+ * removed. The result must be freed.
+ */
+static char *apply_tibs_day(const char *format, bool is_tibs_day) {
+    static const char name[] = "St. Tib's Day";
+    /* A replaced section has at least the two characters of its %{ marker. */
+    char *result = scalloc(strlen(format) * sizeof(name) + 1);
+    char *out = result;
+
+    for (const char *walk = format; *walk != '\0';) {
+        if (BEGINS_WITH(walk, "%{")) {
+            walk += 2;
+            if (is_tibs_day) {
+                memcpy(out, name, sizeof(name) - 1);
+                out += sizeof(name) - 1;
+                const char *end = strstr(walk, "%}");
+                walk = (end != NULL) ? end + 2 : walk + strlen(walk);
+            }
+        } else if (BEGINS_WITH(walk, "%}")) {
+            walk += 2;
+        } else {
+            *out++ = *walk++;
+        }
+    }
+    return result;
+}
+
 void print_ddate(ddate_ctx_t *ctx) {
     char *outwalk = ctx->buf;
     struct tm current_tm;
@@ -123,7 +152,6 @@ void print_ddate(ddate_ctx_t *ctx) {
     /* Newline- and Tabbing-characters */
     char string_n[2] = "\n";
     char string_t[2] = "\t";
-    char string_tibs_day[14] = "St. Tib's Day";
 
     /* Weekday in long and abbreviation */
     snprintf(string_A, STRING_SIZE, "%s", day_long[dt->week_day]);
@@ -174,12 +202,12 @@ void print_ddate(ddate_ctx_t *ctx) {
         {.name = "%H", .value = string_H},
         {.name = "%N", .value = string_N},
         {.name = "%n", .value = string_n},
-        {.name = "%t", .value = string_t},
-        {.name = "%{", .value = string_tibs_day},
-        {.name = "%}", .value = ""}};
+        {.name = "%t", .value = string_t}};
 
     const size_t num = sizeof(placeholders) / sizeof(placeholder_t);
-    char *formatted = format_placeholders(ctx->format != NULL ? ctx->format : "", &placeholders[0], num);
+    char *format = apply_tibs_day(ctx->format != NULL ? ctx->format : "", dt->st_tibs_day);
+    char *formatted = format_placeholders(format, &placeholders[0], num);
+    free(format);
     OUTPUT_FORMATTED;
     free(formatted);
     OUTPUT_FULL_TEXT(ctx->buf);

@@ -61,7 +61,9 @@ size_t utf8_truncate_len(const char *str, size_t len) {
         return len;
 
     const unsigned char lead = (unsigned char)str[start - 1];
-    const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3
+                                       : lead >= 0xC0   ? 2
+                                                        : 1;
     return (len - (start - 1) < need) ? start - 1 : len;
 }
 
@@ -88,7 +90,9 @@ const char *check_printf_format(const char *option, const char *format, const ch
             walk += precision;
         }
 
-        const char *allowed = *types == 'f' ? "fFeEgGaA" : *types == 'd' ? "diouxXc" : *types == 's' ? "s" : "";
+        const char *allowed = *types == 'f' ? "fFeEgGaA" : *types == 'd' ? "diouxXc"
+                                                       : *types == 's'   ? "s"
+                                                                         : "";
         if (width > 3 || precision > 3 || *walk == '\0' || strchr(allowed, *walk) == NULL)
             die("i3status: invalid %s: \"%s\"\n", option, format);
         types++;

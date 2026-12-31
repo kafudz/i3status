@@ -189,6 +189,30 @@ static void subscribe_cb(pa_context *c, pa_subscription_event_type_t t,
     }
 }
 
+/*
+ * Drops the context and everything learned through it, so that nothing from the
+ * old server is reported once we are connected to a new one. Runs in the
+ * PulseAudio thread.
+ */
+static void discard_context(void) {
+    context_ready = false;
+    default_sink_idx = DEFAULT_SINK_INDEX;
+
+    pthread_mutex_lock(&pulse_mutex);
+    index_info_t *entry;
+    while ((entry = TAILQ_FIRST(&cached_info)) != NULL) {
+        TAILQ_REMOVE(&cached_info, entry, entries);
+        free(entry->name);
+        free(entry);
+    }
+    pthread_mutex_unlock(&pulse_mutex);
+
+    if (context != NULL) {
+        pa_context_unref(context);
+        context = NULL;
+    }
+}
+
 static void context_state_callback(pa_context *c, void *userdata) {
     switch (pa_context_get_state(c)) {
         case PA_CONTEXT_UNCONNECTED:
@@ -200,13 +224,10 @@ static void context_state_callback(pa_context *c, void *userdata) {
             break;
 
         case PA_CONTEXT_TERMINATED:
+        case PA_CONTEXT_FAILED:
             /* The context is gone for good. Drop it so the next interval can
-             * create a fresh one instead of being stuck forever. */
-            context_ready = false;
-            if (context != NULL) {
-                pa_context_unref(context);
-                context = NULL;
-            }
+             * create a fresh one. */
+            discard_context();
             break;
 
         case PA_CONTEXT_READY: {
@@ -222,16 +243,19 @@ static void context_state_callback(pa_context *c, void *userdata) {
                 break;
             context_ready = true;
         } break;
-
-        case PA_CONTEXT_FAILED:
-            /* server disconnected us, attempt to reconnect */
-            context_ready = false;
-            if (context != NULL) {
-                pa_context_unref(context);
-                context = NULL;
-            }
-            break;
     }
+}
+
+/* Asks for a sink from the main thread. The context may only be looked at
+ * while holding the lock, as the PulseAudio thread can drop it at any time. */
+static void request_sink_info(uint32_t sink_idx, const char *sink_name) {
+    if (main_loop == NULL)
+        return;
+
+    pa_threaded_mainloop_lock(main_loop);
+    if (context != NULL && context_ready)
+        get_sink_info(context, sink_idx, sink_name);
+    pa_threaded_mainloop_unlock(main_loop);
 }
 
 /*
@@ -262,11 +286,7 @@ int volume_pulseaudio(uint32_t sink_idx, const char *sink_name) {
     /* first time requires a prime callback call because we only get updates
      * when the description or volume actually changes, but we need it to be
      * correct even if it never changes */
-    if (main_loop != NULL && context != NULL) {
-        pa_threaded_mainloop_lock(main_loop);
-        get_sink_info(context, sink_idx, sink_name);
-        pa_threaded_mainloop_unlock(main_loop);
-    }
+    request_sink_info(sink_idx, sink_name);
     /* show 0 while we don't have this information */
     return 0;
 }
@@ -297,11 +317,7 @@ bool description_pulseaudio(uint32_t sink_idx, const char *sink_name, char buffe
     /* first time requires a prime callback call because we only get updates
      * when the description or volume actually changes, but we need it to be
      * correct even if it never changes */
-    if (main_loop != NULL && context != NULL) {
-        pa_threaded_mainloop_lock(main_loop);
-        get_sink_info(context, sink_idx, sink_name);
-        pa_threaded_mainloop_unlock(main_loop);
-    }
+    request_sink_info(sink_idx, sink_name);
     /* show empty string while we don't have this information */
     buffer[0] = '\0';
     return true;
@@ -310,6 +326,8 @@ bool description_pulseaudio(uint32_t sink_idx, const char *sink_name, char buffe
 /*
  *  detect and, if necessary, initialize the PulseAudio API
  */
+static bool connect_context(void);
+
 bool pulse_initialize(void) {
     if (!main_loop) {
         main_loop = pa_threaded_mainloop_new();
@@ -324,33 +342,18 @@ bool pulse_initialize(void) {
             return false;
         }
     }
-    if (!context) {
-        pa_proplist *proplist = pa_proplist_new();
-        if (proplist == NULL)
-            return false;
-        pa_proplist_sets(proplist, PA_PROP_APPLICATION_NAME, APP_NAME);
-        pa_proplist_sets(proplist, PA_PROP_APPLICATION_ID, APP_ID);
-        pa_proplist_sets(proplist, PA_PROP_APPLICATION_VERSION, I3STATUS_VERSION);
-        context = pa_context_new_with_proplist(api, APP_NAME, proplist);
-        pa_proplist_free(proplist);
-        if (!context)
-            return false;
-        pa_context_set_state_callback(context,
-                                      context_state_callback,
-                                      NULL);
-        if (pa_context_connect(context,
-                               NULL,
-                               PA_CONTEXT_NOFAIL | PA_CONTEXT_NOAUTOSPAWN,
-                               NULL) < 0) {
-            pulseaudio_error_log(context);
-            /* Do not keep a half-initialised context around: otherwise every
-             * later call takes the `context != NULL` path and never retries. */
-            pa_context_unref(context);
-            context = NULL;
-            return false;
-        }
-        if (!mainloop_thread_running &&
-            pa_threaded_mainloop_start(main_loop) < 0) {
+    /* Once the thread runs, it shares the context with us. */
+    const bool locked = mainloop_thread_running;
+    if (locked)
+        pa_threaded_mainloop_lock(main_loop);
+    const bool connected = (context != NULL) || connect_context();
+    if (locked)
+        pa_threaded_mainloop_unlock(main_loop);
+    if (!connected)
+        return false;
+
+    if (!mainloop_thread_running) {
+        if (pa_threaded_mainloop_start(main_loop) < 0) {
             pulseaudio_error_log(context);
             pa_context_unref(context);
             context = NULL;
@@ -360,6 +363,36 @@ bool pulse_initialize(void) {
             return false;
         }
         mainloop_thread_running = true;
+    }
+    return true;
+}
+
+/* Creates a context and starts connecting. The caller holds the lock if the
+ * PulseAudio thread is running. */
+static bool connect_context(void) {
+    pa_proplist *proplist = pa_proplist_new();
+    if (proplist == NULL)
+        return false;
+    pa_proplist_sets(proplist, PA_PROP_APPLICATION_NAME, APP_NAME);
+    pa_proplist_sets(proplist, PA_PROP_APPLICATION_ID, APP_ID);
+    pa_proplist_sets(proplist, PA_PROP_APPLICATION_VERSION, I3STATUS_VERSION);
+    context = pa_context_new_with_proplist(api, APP_NAME, proplist);
+    pa_proplist_free(proplist);
+    if (!context)
+        return false;
+    pa_context_set_state_callback(context,
+                                  context_state_callback,
+                                  NULL);
+    if (pa_context_connect(context,
+                           NULL,
+                           PA_CONTEXT_NOFAIL | PA_CONTEXT_NOAUTOSPAWN,
+                           NULL) < 0) {
+        pulseaudio_error_log(context);
+        /* Do not keep a half-initialised context around: otherwise every
+         * later call takes the `context != NULL` path and never retries. */
+        pa_context_unref(context);
+        context = NULL;
+        return false;
     }
     return true;
 }

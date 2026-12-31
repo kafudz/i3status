@@ -121,7 +121,8 @@ void maybe_escape_markup(const char *text, char *buffer, size_t size) {
     }
 
     if (markup_format == M_NONE) {
-        snprintf(buffer, size, "%s", text);
+        if ((size_t)snprintf(buffer, size, "%s", text) >= size)
+            buffer[utf8_truncate_len(buffer, size - 1)] = '\0';
         return;
     }
 
@@ -161,6 +162,7 @@ void maybe_escape_markup(const char *text, char *buffer, size_t size) {
         }
 
         if (!append_whole(buffer, size, &i, replacement)) {
+            i = utf8_truncate_len(buffer, i);
             break;
         }
     }

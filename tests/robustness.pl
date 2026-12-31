@@ -81,11 +81,30 @@ check('UTF-8 at end of output buffer', 'read_file x',
 check('huge memory threshold', 'memory',
       qq(format = "ok"\nformat_degraded = "low"\nthreshold_critical = "17179869184G"), 'low');
 
+# Values above 4 GiB must not wrap around on 32-bit systems.
+if (open(my $meminfo, '<', '/proc/meminfo')) {
+    my ($total) = map { /^MemTotal:\s+(\d+)/ ? $1 : () } <$meminfo>;
+    check('total memory', 'memory', qq(format = "%total"\nunit = "KiB"\ndecimals = 0), "$total KiB");
+}
+
+# A negative threshold must not turn into a huge one.
+check('negative memory threshold', 'memory',
+      qq(format = "ok"\nformat_degraded = "low"\nthreshold_critical = "-1G"), 'ok');
+
+# The closing tag has to survive truncation of the text before it.
+write_file('conf', qq(general {\n output_format = "xmobar"\n}\norder += "read_file x"\n)
+    . qq(read_file x {\n format = "xx%content"\n max_characters = 4096\n path = "$dir/long"\n}\n));
+my $colored = `timeout 10 '$i3status' --run-once -c '$dir/conf'`;
+if ($colored !~ m{^<fc=#00FF00>xxa(\xc3\xa9)+</fc>\n$}) {
+    print "color tag lost or character split\n";
+    $failed = 1;
+}
+
 sub rejected {
     my ($name, $config) = @_;
     write_file('conf', $config);
     my $got = `timeout 10 '$i3status' --run-once -c '$dir/conf' 2>&1`;
-    return if $? >> 8 == 1 && $got =~ /invalid/i;
+    return if $? >> 8 == 1 && $got =~ /invalid|out of range/i;  # libconfuse catches it on 32-bit
     print "$name: not rejected (status $?): $got\n";
     $failed = 1;
 }
@@ -96,5 +115,13 @@ for (['battery 0', 'format_percentage', '%s%s%s'], ['battery 0', 'format_percent
     rejected("$option $value", qq(general { output_format = "none" }\norder += "$module"\n$module { $option = "$value" }\n));
 }
 rejected('huge interval', qq(general {\n output_format = "none"\n interval = 4294967297\n}\norder += "read_file x"\nread_file x { path = "$dir/text" }\n));
+
+# Optional second argument: library which shortens and interrupts every read().
+if (my $shim = shift) {
+    write_file('short', "0123456789\n");
+    local $ENV{LD_PRELOAD} = $shim;
+    check('short and interrupted reads', 'read_file x',
+          qq(format = "%content"\npath = "$dir/short"), '0123456789');
+}
 
 exit $failed;

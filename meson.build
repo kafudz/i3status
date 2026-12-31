@@ -261,6 +261,26 @@ run_tests = custom_target(
 
 perl = find_program('perl')
 if meson.version().version_compare('>=0.46.0')
+  test(
+    'ddate',
+    executable(
+      'test_ddate',
+      ['tests/test_ddate.c', 'src/print_ddate.c', 'src/format_placeholders.c', 'src/output.c', 'src/general.c'],
+      include_directories: inc,
+      dependencies: i3status_deps,
+      build_by_default: false,
+    ),
+  )
+  test(
+    'output',
+    executable(
+      'test_output',
+      ['tests/test_output.c', 'src/output.c', 'src/general.c'],
+      include_directories: inc,
+      dependencies: i3status_deps,
+      build_by_default: false,
+    ),
+  )
   if host_os == 'linux'
     test(
       'cpu-usage-samples',
@@ -268,11 +288,23 @@ if meson.version().version_compare('>=0.46.0')
       args: [files('tests/cpu_usage_samples.pl'), i3status_exe],
       timeout: 60,
     )
+    robustness_args = [files('tests/robustness.pl'), i3status_exe]
+    # A preloaded library would have to come before the sanitizer runtime.
+    if get_option('b_sanitize') == 'none'
+      robustness_args += shared_library('short_read', 'tests/short_read.c')
+    endif
     test(
       'robustness',
       perl,
-      args: [files('tests/robustness.pl'), i3status_exe],
+      args: robustness_args,
       timeout: 60,
+    )
+    test(
+      'pulse-restart',
+      perl,
+      args: [files('tests/pulse_restart.pl'), i3status_exe],
+      is_parallel: false,
+      timeout: 90,
     )
   endif
   test(
