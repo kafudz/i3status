@@ -1,6 +1,9 @@
-unreleased
+2027-01-01 i3status 2.16
 
+ • add brightness module
  • add NetworkManager module (D-Bus based, optional libdbus-1 dependency)
+ • volume: add %icon placeholder with per-level icons
+ • fix memory-safety, signal-handling and parsing bugs across modules
  • cpu_usage: handle offline, hotplugged and sparsely numbered CPUs
  • cpu_usage: never report values outside 0-100% after counter resets
  • cpu_usage: fix build on OpenBSD (missing struct member)
