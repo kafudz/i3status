@@ -3,6 +3,7 @@
 #if defined(__linux__)
 #include <sys/sysinfo.h>
 #endif
+#include <ctype.h>
 #include <stdlib.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -45,6 +46,9 @@ struct cpu_usage {
     long nice;
     long system;
     long idle;
+#if defined(__OpenBSD__)
+    long spin;
+#endif
     long total;
 #else
     /* The counters in /proc/stat are unsigned long values that keep growing
@@ -55,15 +59,126 @@ struct cpu_usage {
     long long system;
     long long idle;
     long long total;
+    /* Whether /proc/stat had a line for this CPU. Offline CPUs have none. */
+    bool present;
 #endif
 };
 
 #if defined(__linux__)
+/* Upper bounds which no real system reaches. They keep the array size and the
+ * sums over all CPUs from overflowing on malformed input. */
+#define MAX_CPUS 65536
+#define MAX_TICKS (1LL << 44)
+
+/* Number of entries in prev_cpus and curr_cpus. */
 static int cpu_count = 0;
-#endif
-static struct cpu_usage prev_all = {0, 0, 0, 0, 0};
 static struct cpu_usage *prev_cpus = NULL;
 static struct cpu_usage *curr_cpus = NULL;
+static bool have_sample = false;
+#else
+static struct cpu_usage prev_all;
+#endif
+
+#if defined(__linux__)
+/* Grows both arrays to hold at least 'count' CPUs. They never shrink, so the
+ * values of the previous sample survive CPU hotplug. */
+static void reserve_cpus(int count) {
+    if (count <= cpu_count)
+        return;
+
+    struct cpu_usage *prev = realloc(prev_cpus, count * sizeof(struct cpu_usage));
+    struct cpu_usage *curr = realloc(curr_cpus, count * sizeof(struct cpu_usage));
+    if (prev == NULL || curr == NULL)
+        die("Error: out of memory (realloc())\n");
+
+    memset(prev + cpu_count, 0, (count - cpu_count) * sizeof(struct cpu_usage));
+    memset(curr + cpu_count, 0, (count - cpu_count) * sizeof(struct cpu_usage));
+    prev_cpus = prev;
+    curr_cpus = curr;
+    cpu_count = count;
+}
+
+static bool valid_ticks(long long ticks) {
+    return ticks >= 0 && ticks <= MAX_TICKS;
+}
+
+/* Fills curr_cpus from the file at 'path'. Returns false if it cannot be read
+ * or is malformed. */
+static bool read_proc_stat(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        fprintf(stderr, "i3status: open %s: %s\n", path, strerror(errno));
+        return false;
+    }
+
+    char line[4096];
+    int found = 0;
+    bool ok = false;
+
+    /* The first line holds the aggregate over all CPUs, which we compute
+     * ourselves. */
+    if (fgets(line, sizeof(line), f) == NULL || !BEGINS_WITH(line, "cpu "))
+        goto out;
+
+    memset(curr_cpus, 0, cpu_count * sizeof(struct cpu_usage));
+
+    /* One line per online CPU follows. The numbers can have gaps. */
+    while (fgets(line, sizeof(line), f) != NULL && BEGINS_WITH(line, "cpu")) {
+        int idx;
+        long long user, nice, system, idle;
+        if (!isdigit((unsigned char)line[3]) ||
+            sscanf(line, "cpu%d %lld %lld %lld %lld", &idx, &user, &nice, &system, &idle) != 5 ||
+            idx < 0 || idx >= MAX_CPUS ||
+            !valid_ticks(user) || !valid_ticks(nice) || !valid_ticks(system) || !valid_ticks(idle))
+            goto out;
+
+        reserve_cpus(idx + 1);
+        curr_cpus[idx].user = user;
+        curr_cpus[idx].nice = nice;
+        curr_cpus[idx].system = system;
+        curr_cpus[idx].idle = idle;
+        curr_cpus[idx].total = user + nice + system + idle;
+        curr_cpus[idx].present = true;
+        found++;
+    }
+    ok = (found > 0 && !ferror(f));
+
+out:
+    fclose(f);
+    return ok;
+}
+
+/* Ticks which passed on one CPU since the previous sample. Both are zero if
+ * there is nothing valid to compare against: the CPU is offline, has just come
+ * online or its counters went backwards. */
+static void cpu_delta(int idx, long long *idle, long long *total) {
+    const struct cpu_usage *curr = &curr_cpus[idx];
+    const struct cpu_usage *prev = &prev_cpus[idx];
+    *idle = 0;
+    *total = 0;
+
+    /* The very first sample is compared against zero, i.e. since boot. */
+    if (!curr->present || (have_sample && !prev->present) || curr->total < prev->total)
+        return;
+
+    *total = curr->total - prev->total;
+    *idle = curr->idle - prev->idle;
+    /* The idle counter alone can step backwards slightly. */
+    if (*idle < 0)
+        *idle = 0;
+    if (*idle > *total)
+        *idle = *total;
+}
+#endif
+
+/* Rounded percentage of non-idle time, always within 0 to 100. */
+static int usage_percent(long long idle, long long total) {
+    if (total <= 0 || idle >= total)
+        return 0;
+    if (idle < 0)
+        idle = 0;
+    return (int)(100.0 * (double)(total - idle) / (double)total + 0.5);
+}
 
 /* Append a single character without ever leaving the output buffer. */
 static char *append_char(char *outwalk, char *buf, size_t buflen, char c) {
@@ -103,83 +218,30 @@ void print_cpu_usage(cpu_usage_ctx_t *ctx) {
     const char *selected_format = (ctx->format != NULL) ? ctx->format : "";
     const char *walk;
     char *outwalk = ctx->buf;
-    struct cpu_usage curr_all = {0, 0, 0, 0, 0};
-#if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
-    long diff_idle, diff_total;
-#else
-    long long diff_idle, diff_total;
-#endif
     int diff_usage;
     bool colorful_output = false;
 
 #if defined(__linux__)
 
-    // Detecting if CPU count has changed
-    int curr_cpu_count = get_nprocs_conf();
-    if (curr_cpu_count <= 0)
+    const int configured = get_nprocs_conf();
+    if (configured <= 0 || ctx->path == NULL)
         goto error;
-    if (curr_cpu_count != cpu_count) {
-        cpu_count = curr_cpu_count;
-        free(prev_cpus);
-        prev_cpus = (struct cpu_usage *)calloc(cpu_count, sizeof(struct cpu_usage));
-        free(curr_cpus);
-        curr_cpus = (struct cpu_usage *)calloc(cpu_count, sizeof(struct cpu_usage));
-        if (prev_cpus == NULL || curr_cpus == NULL)
-            die("Error: out of memory (calloc())\n");
-    }
-
-    memcpy(curr_cpus, prev_cpus, cpu_count * sizeof(struct cpu_usage));
-    if (ctx->path == NULL)
+    reserve_cpus(configured < MAX_CPUS ? configured : MAX_CPUS);
+    if (!read_proc_stat(ctx->path))
         goto error;
-    FILE *f = fopen(ctx->path, "r");
-    if (f == NULL) {
-        fprintf(stderr, "i3status: open %s: %s\n", ctx->path, strerror(errno));
-        goto error;
-    }
-    curr_cpu_count = get_nprocs();
-    char line[4096];
 
-    /* Discard first line (cpu ), start at second line (cpu0) */
-    if (fgets(line, sizeof(line), f) == NULL) {
-        fclose(f);
-        goto error; /* unexpected EOF or read error */
-    }
-
-    for (int idx = 0; idx < curr_cpu_count; ++idx) {
-        if (fgets(line, sizeof(line), f) == NULL) {
-            fclose(f);
-            goto error; /* unexpected EOF or read error */
-        }
-        int cpu_idx;
-        long long user, nice, system, idle;
-        if (sscanf(line, "cpu%d %lld %lld %lld %lld", &cpu_idx, &user, &nice, &system, &idle) != 5) {
-            fclose(f);
-            goto error;
-        }
-        if (cpu_idx < 0 || cpu_idx >= cpu_count) {
-            fclose(f);
-            goto error;
-        }
-        curr_cpus[cpu_idx].user = user;
-        curr_cpus[cpu_idx].nice = nice;
-        curr_cpus[cpu_idx].system = system;
-        curr_cpus[cpu_idx].idle = idle;
-        curr_cpus[cpu_idx].total = user + nice + system + idle;
-    }
-    fclose(f);
+    long long all_idle = 0, all_total = 0;
     for (int cpu_idx = 0; cpu_idx < cpu_count; cpu_idx++) {
-        curr_all.user += curr_cpus[cpu_idx].user;
-        curr_all.nice += curr_cpus[cpu_idx].nice;
-        curr_all.system += curr_cpus[cpu_idx].system;
-        curr_all.idle += curr_cpus[cpu_idx].idle;
-        curr_all.total += curr_cpus[cpu_idx].total;
+        long long idle, total;
+        cpu_delta(cpu_idx, &idle, &total);
+        all_idle += idle;
+        all_total += total;
     }
-
-    diff_idle = curr_all.idle - prev_all.idle;
-    diff_total = curr_all.total - prev_all.total;
-    diff_usage = (diff_total ? (1000 * (diff_total - diff_idle) / diff_total + 5) / 10 : 0);
-    prev_all = curr_all;
+    diff_usage = usage_percent(all_idle, all_total);
 #elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+
+    struct cpu_usage curr_all;
+    memset(&curr_all, 0, sizeof(curr_all));
 
 #if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__)
     size_t size;
@@ -213,9 +275,7 @@ void print_cpu_usage(cpu_usage_ctx_t *ctx) {
 #else
     curr_all.total = curr_all.user + curr_all.nice + curr_all.system + curr_all.idle;
 #endif
-    diff_idle = curr_all.idle - prev_all.idle;
-    diff_total = curr_all.total - prev_all.total;
-    diff_usage = (diff_total ? (1000 * (diff_total - diff_idle) / diff_total + 5) / 10 : 0);
+    diff_usage = usage_percent((long long)curr_all.idle - prev_all.idle, (long long)curr_all.total - prev_all.total);
     prev_all = curr_all;
 #else
     goto error;
@@ -253,10 +313,9 @@ void print_cpu_usage(cpu_usage_ctx_t *ctx) {
             } else if (number >= cpu_count) {
                 fprintf(stderr, "i3status: provided CPU number '%d' above detected number of CPU %d\n", number, cpu_count);
             } else {
-                long long cpu_diff_idle = curr_cpus[number].idle - prev_cpus[number].idle;
-                long long cpu_diff_total = curr_cpus[number].total - prev_cpus[number].total;
-                int cpu_diff_usage = (cpu_diff_total ? (1000 * (cpu_diff_total - cpu_diff_idle) / cpu_diff_total + 5) / 10 : 0);
-                outwalk = append_format(outwalk, ctx->buf, ctx->buflen, "%02d%s", cpu_diff_usage, pct_mark);
+                long long idle, total;
+                cpu_delta(number, &idle, &total);
+                outwalk = append_format(outwalk, ctx->buf, ctx->buflen, "%02d%s", usage_percent(idle, total), pct_mark);
             }
             walk += length;
         }
@@ -266,9 +325,12 @@ void print_cpu_usage(cpu_usage_ctx_t *ctx) {
         }
     }
 
+#if defined(__linux__)
     struct cpu_usage *temp_cpus = prev_cpus;
     prev_cpus = curr_cpus;
     curr_cpus = temp_cpus;
+    have_sample = true;
+#endif
 
     if (colorful_output)
         END_COLOR;

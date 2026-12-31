@@ -1,6 +1,11 @@
 unreleased
 
  • add NetworkManager module (D-Bus based, optional libdbus-1 dependency)
+ • cpu_usage: handle offline, hotplugged and sparsely numbered CPUs
+ • cpu_usage: never report values outside 0-100% after counter resets
+ • cpu_usage: fix build on OpenBSD (missing struct member)
+ • meson: build i3status before running tests
+ • ci: no longer ignore failures of the sanitizer build
 
 2024-08-19 i3status 2.15
 

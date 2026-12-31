@@ -219,7 +219,7 @@ endif
 
 inc = include_directories('include')
 
-executable(
+i3status_exe = executable(
   'i3status',
   i3status_srcs,
   install: true,
@@ -261,10 +261,19 @@ run_tests = custom_target(
 
 perl = find_program('perl')
 if meson.version().version_compare('>=0.46.0')
+  if host_os == 'linux'
+    test(
+      'cpu-usage-samples',
+      perl,
+      args: [files('tests/cpu_usage_samples.pl'), i3status_exe],
+      timeout: 60,
+    )
+  endif
   test(
     'run-tests',
     perl,
     args: [run_tests],
+    depends: i3status_exe,
     timeout: 120,  # Default of 30 seconds can cause timeouts on slower machines
   )
 else
