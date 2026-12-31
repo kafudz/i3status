@@ -6,7 +6,7 @@
 project(
   'i3status',
   'c',
-  version: '2.16',
+  version: '2.15',
   default_options: [
     'c_std=c11',
     'warning_level=1',  # enable all warnings (-Wall)
@@ -266,6 +266,12 @@ if meson.version().version_compare('>=0.46.0')
       'cpu-usage-samples',
       perl,
       args: [files('tests/cpu_usage_samples.pl'), i3status_exe],
+      timeout: 60,
+    )
+    test(
+      'robustness',
+      perl,
+      args: [files('tests/robustness.pl'), i3status_exe],
       timeout: 60,
     )
   endif

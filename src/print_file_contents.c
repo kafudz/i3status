@@ -25,11 +25,14 @@ void print_file_contents(file_contents_ctx_t *ctx) {
 
     /* A negative max_characters would otherwise turn into a gigantic
      * allocation. */
-    const size_t max_chars = ctx->max_chars > 0 ? (size_t)ctx->max_chars : 0;
+    size_t max_chars = ctx->max_chars > 0 ? (size_t)ctx->max_chars : 0;
+    /* Nothing longer than the output buffer can be displayed. */
+    if (max_chars > ctx->buflen)
+        max_chars = ctx->buflen;
     char *buf = scalloc(max_chars + 1);
 
     char *abs_path = resolve_tilde(ctx->path);
-    int fd = open(abs_path, O_RDONLY);
+    int fd = open(abs_path, O_RDONLY | O_NONBLOCK);
     /* Remember the error right away: it is what %errno and %error show, and
      * nothing that runs later may be allowed to overwrite it. */
     int saved_errno = (fd == -1) ? errno : 0;

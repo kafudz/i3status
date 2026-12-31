@@ -1,6 +1,7 @@
 // vim:ts=4:sw=4:expandtab
 #include <config.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +83,23 @@ static bool acpi_init(void) {
 }
 #endif
 
+/* Converts to int, saturating instead of overflowing. The range is symmetric so
+ * that abs() of the result is always defined. */
+static int to_int(double value) {
+    if (value >= INT_MAX)
+        return INT_MAX;
+    if (value <= -INT_MAX)
+        return -INT_MAX;
+    return (int)value;
+}
+
+#if defined(__linux__)
+/* Like atoi(), but saturating. */
+static int parse_int(const char *str) {
+    return to_int((double)strtoll(str, NULL, 10));
+}
+#endif
+
 #if defined(__linux__) || defined(__NetBSD__)
 /*
  * Add batt_info data to acc.
@@ -95,13 +113,13 @@ static void add_battery_info(struct battery_info *acc, const struct battery_info
         acc->present_rate = 0;
     }
 
-    acc->full_design += batt_info->full_design;
-    acc->full_last += batt_info->full_last;
-    acc->remaining += batt_info->remaining;
+    acc->full_design = to_int((double)acc->full_design + batt_info->full_design);
+    acc->full_last = to_int((double)acc->full_last + batt_info->full_last);
+    acc->remaining = to_int((double)acc->remaining + batt_info->remaining);
 
     /* make present_rate negative for discharging and positive for charging */
     int present_rate = (acc->status == CS_DISCHARGING ? -1 : 1) * acc->present_rate;
-    present_rate += (batt_info->status == CS_DISCHARGING ? -1 : 1) * batt_info->present_rate;
+    present_rate = to_int((double)present_rate + (batt_info->status == CS_DISCHARGING ? -1 : 1) * batt_info->present_rate);
 
     /* merge status */
     switch (acc->status) {
@@ -152,7 +170,13 @@ static bool slurp_battery_info(battery_info_ctx_t *ctx, struct battery_info *bat
     bool watt_as_unit = false;
     int voltage = -1;
     char batpath[512];
-    snprintf(batpath, sizeof(batpath), path, number);
+    /* The path comes from the configuration, so it must not be used as a format
+     * string. Only the first %d is replaced. */
+    const char *placeholder = strstr(path, "%d");
+    if (placeholder != NULL)
+        snprintf(batpath, sizeof(batpath), "%.*s%d%s", (int)(placeholder - path), path, number, placeholder + 2);
+    else
+        snprintf(batpath, sizeof(batpath), "%s", path);
     INSTANCE(batpath);
 
     if (!slurp(batpath, buf, sizeof(buf))) {
@@ -176,26 +200,26 @@ static bool slurp_battery_info(battery_info_ctx_t *ctx, struct battery_info *bat
 
         if (BEGINS_WITH(last, "POWER_SUPPLY_ENERGY_NOW=")) {
             watt_as_unit = true;
-            batt_info->remaining = atoi(walk + 1);
+            batt_info->remaining = parse_int(walk + 1);
             batt_info->percentage_remaining = -1;
         } else if (BEGINS_WITH(last, "POWER_SUPPLY_CHARGE_NOW=")) {
             watt_as_unit = false;
-            batt_info->remaining = atoi(walk + 1);
+            batt_info->remaining = parse_int(walk + 1);
             batt_info->percentage_remaining = -1;
         } else if (BEGINS_WITH(last, "POWER_SUPPLY_CAPACITY=") && batt_info->remaining == -1) {
-            batt_info->percentage_remaining = atoi(walk + 1);
+            batt_info->percentage_remaining = parse_int(walk + 1);
         } else if (BEGINS_WITH(last, "POWER_SUPPLY_CURRENT_NOW="))
-            batt_info->present_rate = abs(atoi(walk + 1));
+            batt_info->present_rate = abs(parse_int(walk + 1));
         else if (BEGINS_WITH(last, "POWER_SUPPLY_VOLTAGE_NOW="))
-            voltage = abs(atoi(walk + 1));
+            voltage = abs(parse_int(walk + 1));
         else if (BEGINS_WITH(last, "POWER_SUPPLY_TIME_TO_EMPTY_NOW="))
-            batt_info->seconds_remaining = abs(atoi(walk + 1)) * 60;
+            batt_info->seconds_remaining = to_int(60.0 * abs(parse_int(walk + 1)));
         /* on some systems POWER_SUPPLY_POWER_NOW does not exist, but actually
          * it is the same as POWER_SUPPLY_CURRENT_NOW but with μWh as
          * unit instead of μAh. We will calculate it as we need it
          * later. */
         else if (BEGINS_WITH(last, "POWER_SUPPLY_POWER_NOW="))
-            batt_info->present_rate = abs(atoi(walk + 1));
+            batt_info->present_rate = abs(parse_int(walk + 1));
         else if (BEGINS_WITH(last, "POWER_SUPPLY_STATUS=Charging"))
             batt_info->status = CS_CHARGING;
         else if (BEGINS_WITH(last, "POWER_SUPPLY_STATUS=Full"))
@@ -208,10 +232,10 @@ static bool slurp_battery_info(battery_info_ctx_t *ctx, struct battery_info *bat
             batt_info->status = CS_UNKNOWN;
         else if (BEGINS_WITH(last, "POWER_SUPPLY_CHARGE_FULL_DESIGN=") ||
                  BEGINS_WITH(last, "POWER_SUPPLY_ENERGY_FULL_DESIGN="))
-            batt_info->full_design = atoi(walk + 1);
+            batt_info->full_design = parse_int(walk + 1);
         else if (BEGINS_WITH(last, "POWER_SUPPLY_ENERGY_FULL=") ||
                  BEGINS_WITH(last, "POWER_SUPPLY_CHARGE_FULL="))
-            batt_info->full_last = atoi(walk + 1);
+            batt_info->full_last = parse_int(walk + 1);
     }
 
     /* the difference between POWER_SUPPLY_ENERGY_NOW and
@@ -220,16 +244,16 @@ static bool slurp_battery_info(battery_info_ctx_t *ctx, struct battery_info *bat
      * ampere to watt */
     if (!watt_as_unit && voltage >= 0) {
         if (batt_info->present_rate > 0) {
-            batt_info->present_rate = (((float)voltage / 1000.0) * ((float)batt_info->present_rate / 1000.0));
+            batt_info->present_rate = to_int(((float)voltage / 1000.0) * ((float)batt_info->present_rate / 1000.0));
         }
         if (batt_info->remaining > 0) {
-            batt_info->remaining = (((float)voltage / 1000.0) * ((float)batt_info->remaining / 1000.0));
+            batt_info->remaining = to_int(((float)voltage / 1000.0) * ((float)batt_info->remaining / 1000.0));
         }
         if (batt_info->full_design > 0) {
-            batt_info->full_design = (((float)voltage / 1000.0) * ((float)batt_info->full_design / 1000.0));
+            batt_info->full_design = to_int(((float)voltage / 1000.0) * ((float)batt_info->full_design / 1000.0));
         }
         if (batt_info->full_last > 0) {
-            batt_info->full_last = (((float)voltage / 1000.0) * ((float)batt_info->full_last / 1000.0));
+            batt_info->full_last = to_int(((float)voltage / 1000.0) * ((float)batt_info->full_last / 1000.0));
         }
     }
 #elif defined(__DragonFly__)
@@ -412,6 +436,7 @@ static bool slurp_battery_info(battery_info_ctx_t *ctx, struct battery_info *bat
     if (iter == NULL) {
         prop_object_release(dict);
         close(fd);
+        return false;
     }
 
     /* iterate over the dictionary returned by the kernel */
@@ -673,9 +698,9 @@ void print_battery_info(battery_info_ctx_t *ctx) {
 
     if (batt_info.seconds_remaining < 0 && batt_info.present_rate > 0 && batt_info.status != CS_FULL) {
         if (batt_info.status == CS_CHARGING)
-            batt_info.seconds_remaining = 3600.0 * (full - batt_info.remaining) / batt_info.present_rate;
+            batt_info.seconds_remaining = to_int(3600.0 * ((double)full - batt_info.remaining) / batt_info.present_rate);
         else if (batt_info.status == CS_DISCHARGING)
-            batt_info.seconds_remaining = 3600.0 * batt_info.remaining / batt_info.present_rate;
+            batt_info.seconds_remaining = to_int(3600.0 * batt_info.remaining / batt_info.present_rate);
         else
             batt_info.seconds_remaining = 0;
     }

@@ -1,0 +1,73 @@
+#!/usr/bin/env perl
+# Runs i3status once per case against hostile or unusual input files.
+use strict;
+use warnings;
+use File::Temp qw(tempdir);
+use POSIX qw(mkfifo);
+
+my $i3status = shift or die "usage: $0 <i3status>\n";
+my $dir = tempdir(CLEANUP => 1);
+my $failed = 0;
+
+sub write_file {
+    my ($name, $content) = @_;
+    open(my $fh, '>', "$dir/$name") or die "$name: $!";
+    print $fh $content;
+    close($fh);
+}
+
+sub check {
+    my ($name, $module, $settings, $expected) = @_;
+    write_file('conf', qq(general {\n output_format = "none"\n}\norder += "$module"\n$module {\n$settings\n}\n));
+    # timeout(1) turns a blocking read into a failure instead of a hang.
+    my $got = `timeout 10 '$i3status' --run-once -c '$dir/conf'`;
+    my $status = $?;
+    chomp($got);
+    return if $status == 0 && $got eq $expected;
+    print "$name: expected '$expected', got '$got' (status $status)\n";
+    $failed = 1;
+}
+
+sub battery {
+    my ($name, $uevent, $expected, $number, $path) = @_;
+    write_file('bat0', join('', map { "POWER_SUPPLY_$_\n" } @$uevent));
+    $number //= 0;
+    $path //= "$dir/bat%d";
+    check($name, "battery $number",
+          qq(format = "%percentage|%remaining"\nhide_seconds = false\nformat_percentage = "%.00f%s"\nformat_down = "down"\npath = "$path"),
+          $expected);
+}
+
+# 596523:14:07 is INT_MAX seconds.
+battery('huge time estimate',
+        ['STATUS=Discharging', 'ENERGY_NOW=2000000000', 'ENERGY_FULL=2000000000', 'POWER_NOW=1'],
+        '100%|596523:14:07');
+battery('most negative current',
+        ['STATUS=Unknown', 'CHARGE_NOW=1000', 'CHARGE_FULL=2000', 'CURRENT_NOW=-2147483648'],
+        '50%|00:00:00');
+battery('time to empty overflow',
+        ['STATUS=Discharging', 'CAPACITY=5', 'TIME_TO_EMPTY_NOW=100000000'],
+        '5%|596523:14:07');
+battery('huge voltage and charge',
+        ['STATUS=Unknown', 'CHARGE_NOW=2000000000', 'CHARGE_FULL=2000000000', 'VOLTAGE_NOW=2000000000'],
+        '100%|');
+battery('format characters in path', ['CAPACITY=5'], 'down', 0, "$dir/%s%s%n");
+battery('battery removed', ['CAPACITY=5'], 'down', 'all', "$dir/gone%d");
+
+mkfifo("$dir/fifo", 0600) or die "mkfifo: $!";
+check('FIFO without writer', 'read_file x',
+      qq(format = "[%content]"\npath = "$dir/fifo"), '[]');
+
+write_file('text', "hello\n");
+# Under a memory limit, honoring this value literally would fail.
+if (!`grep -l __asan_init '$i3status'`) {
+    write_file('wrapper', "#!/bin/sh\nulimit -v 1000000\nexec '$i3status' \"\$\@\"\n");
+    chmod(0755, "$dir/wrapper");
+    my $real = $i3status;
+    $i3status = "$dir/wrapper";
+    check('huge max_characters', 'read_file x',
+          qq(format = "%content"\nmax_characters = 2000000000\npath = "$dir/text"), 'hello');
+    $i3status = $real;
+}
+
+exit $failed;
