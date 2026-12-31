@@ -92,7 +92,7 @@ extern char *pct_mark;
             const size_t _room = ctx->buflen - _used - 1;                     \
             size_t _len = (_str != NULL) ? strlen(_str) : 0;                  \
             if (_len > _room)                                                 \
-                _len = _room;                                                 \
+                _len = utf8_truncate_len(_str, _room);                        \
             if (_len > 0)                                                     \
                 memcpy(outwalk, _str, _len);                                  \
             outwalk += _len;                                                  \
@@ -233,6 +233,8 @@ char *skip_character(char *input, char character, int amount);
 
 void die(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool slurp(const char *filename, char *destination, int size);
+size_t utf8_truncate_len(const char *str, size_t len);
+const char *check_printf_format(const char *option, const char *format, const char *types);
 char *resolve_tilde(const char *path);
 void *scalloc(size_t size);
 char *sstrdup(const char *str);

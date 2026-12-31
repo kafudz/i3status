@@ -49,6 +49,12 @@ my @steps = (
     ['high CPU number delta', stat_file([0, 210, 105], [1, 1000, 1200], [5000, 17, 7]), '100% 00% 00%'],
 );
 
+# user nice system idle iowait irq softirq steal
+push @steps,
+  ['iowait is idle', "cpu  0\ncpu0 260 0 0 105 50 0 0 0\n", '50% 50% 00%'],
+  ['irq, softirq and steal are busy', "cpu  0\ncpu0 270 0 0 165 50 10 10 10\n", '40% 40% 00%'],
+  ['iowait steps back', "cpu  0\ncpu0 370 0 0 165 40 10 10 10\n", '100% 100% 00%'];
+
 write_file('stat', $steps[0][1]);
 my $pid = open(my $out, '-|', $i3status, '-c', "$dir/i3status.conf") or die "start: $!";
 my $failed = 0;

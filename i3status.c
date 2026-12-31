@@ -658,11 +658,12 @@ int main(int argc, char *argv[]) {
     if ((general_socket = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
         die("Could not create socket\n");
 
-    int interval = cfg_getint(cfg_general, "interval");
-    if (interval <= 0) {
-        die("Invalid interval attribute found in section %s, line %d: %d\n"
+    const long int configured_interval = cfg_getint(cfg_general, "interval");
+    const int interval = (int)configured_interval;
+    if (configured_interval <= 0 || configured_interval > INT_MAX) {
+        die("Invalid interval attribute found in section %s, line %d: %ld\n"
             "Expected positive integer\n",
-            cfg_general->name, cfg_general->line, interval);
+            cfg_general->name, cfg_general->line, configured_interval);
     }
 
     for (unsigned int k = 0; k < cfg_size(cfg, "order"); k++) {
@@ -747,10 +748,10 @@ int main(int argc, char *argv[]) {
                     .interface = interface,
                     .format_up = cfg_getstr(sec, "format_up"),
                     .format_down = cfg_getstr(sec, "format_down"),
-                    .format_bitrate = cfg_getstr(sec, "format_bitrate"),
-                    .format_noise = cfg_getstr(sec, "format_noise"),
-                    .format_quality = cfg_getstr(sec, "format_quality"),
-                    .format_signal = cfg_getstr(sec, "format_signal"),
+                    .format_bitrate = check_printf_format("format_bitrate", cfg_getstr(sec, "format_bitrate"), "fd"),
+                    .format_noise = check_printf_format("format_noise", cfg_getstr(sec, "format_noise"), "ds"),
+                    .format_quality = check_printf_format("format_quality", cfg_getstr(sec, "format_quality"), "ds"),
+                    .format_signal = check_printf_format("format_signal", cfg_getstr(sec, "format_signal"), "ds"),
                 };
                 print_wireless_info(&ctx);
                 SEC_CLOSE_MAP;
@@ -807,7 +808,7 @@ int main(int argc, char *argv[]) {
                     .low_threshold = cfg_getint(sec, "low_threshold"),
                     .threshold_type = cfg_getstr(sec, "threshold_type"),
                     .last_full_capacity = cfg_getbool(sec, "last_full_capacity"),
-                    .format_percentage = cfg_getstr(sec, "format_percentage"),
+                    .format_percentage = check_printf_format("format_percentage", cfg_getstr(sec, "format_percentage"), "fs"),
                     .hide_seconds = cfg_getbool(sec, "hide_seconds"),
                 };
                 print_battery_info(&ctx);

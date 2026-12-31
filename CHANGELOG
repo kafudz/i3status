@@ -8,6 +8,11 @@ unreleased
  • battery: do not use the configured path as a format string
  • battery: fix use of a closed descriptor on NetBSD
  • read_file: do not block on FIFOs, bound the allocation by the output size
+ • cpu_usage: account for iowait (idle) and irq, softirq, steal (busy)
+ • memory: do not overflow on large thresholds or on 32-bit systems
+ • config: reject unsafe printf formats and too large intervals
+ • do not split UTF-8 characters when truncating output
+ • read_file: read until end of file instead of only once
  • meson: build i3status before running tests
  • ci: no longer ignore failures of the sanitizer build
 

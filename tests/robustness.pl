@@ -70,4 +70,31 @@ if (!`grep -l __asan_init '$i3status'`) {
     $i3status = $real;
 }
 
+write_file('utf8', "\xc3\xa9\xc3\xa9");
+check('truncated UTF-8 character', 'read_file x',
+      qq(format = "%content"\nmax_characters = 3\npath = "$dir/utf8"), "\xc3\xa9");
+write_file('long', 'a' . "\xc3\xa9" x 3000);
+check('UTF-8 at end of output buffer', 'read_file x',
+      qq(format = "xx%content"\nmax_characters = 4096\npath = "$dir/long"), 'xxa' . "\xc3\xa9" x 2046);
+
+# Always critical if the threshold saturates, never if it wraps around to zero.
+check('huge memory threshold', 'memory',
+      qq(format = "ok"\nformat_degraded = "low"\nthreshold_critical = "17179869184G"), 'low');
+
+sub rejected {
+    my ($name, $config) = @_;
+    write_file('conf', $config);
+    my $got = `timeout 10 '$i3status' --run-once -c '$dir/conf' 2>&1`;
+    return if $? >> 8 == 1 && $got =~ /invalid/i;
+    print "$name: not rejected (status $?): $got\n";
+    $failed = 1;
+}
+
+for (['battery 0', 'format_percentage', '%s%s%s'], ['battery 0', 'format_percentage', '%n'],
+     ['wireless lo', 'format_quality', '%s'], ['wireless lo', 'format_bitrate', '%*d']) {
+    my ($module, $option, $value) = @$_;
+    rejected("$option $value", qq(general { output_format = "none" }\norder += "$module"\n$module { $option = "$value" }\n));
+}
+rejected('huge interval', qq(general {\n output_format = "none"\n interval = 4294967297\n}\norder += "read_file x"\nread_file x { path = "$dir/text" }\n));
+
 exit $failed;

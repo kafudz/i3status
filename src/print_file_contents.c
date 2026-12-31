@@ -41,15 +41,23 @@ void print_file_contents(file_contents_ctx_t *ctx) {
     INSTANCE(ctx->path);
 
     if (fd != -1) {
-        ssize_t n;
-        do {
-            n = read(fd, buf, max_chars);
-        } while (n == -1 && errno == EINTR);
-        if (n == -1) {
-            saved_errno = errno;
-        } else {
-            buf[n] = '\0';
+        /* One read() can return less than what is available, e.g. from a pipe
+         * or a file in /proc. */
+        size_t used = 0;
+        while (used < max_chars) {
+            const ssize_t n = read(fd, buf + used, max_chars - used);
+            if (n > 0) {
+                used += n;
+            } else if (n == 0 || errno != EINTR) {
+                /* A writer which has no more data yet is not an error. */
+                if (n == -1 && !(errno == EAGAIN && used > 0))
+                    saved_errno = errno;
+                break;
+            }
         }
+        if (used == max_chars)
+            used = utf8_truncate_len(buf, used);
+        buf[used] = '\0';
         (void)close(fd);
     }
 

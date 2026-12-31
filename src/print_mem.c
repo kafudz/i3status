@@ -1,6 +1,8 @@
 // vim:ts=4:sw=4:expandtab
 #include <config.h>
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <yajl/yajl_gen.h>
@@ -22,7 +24,7 @@ static const char *const iec_symbols[] = {"B", "KiB", "MiB", "GiB", "TiB"};
  * Prints the given amount of bytes in a human readable manner.
  *
  */
-static int print_bytes_human(char *outwalk, size_t size, unsigned long bytes, const char *unit, const int decimals) {
+static int print_bytes_human(char *outwalk, size_t size, uint64_t bytes, const char *unit, const int decimals) {
     double base = bytes;
     size_t exponent = 0;
     while (base >= BINARY_BASE && exponent < MAX_EXPONENT) {
@@ -45,7 +47,7 @@ static int print_percentage(char *outwalk, float percent) {
     return snprintf(outwalk, STRING_SIZE, "%.1f%s", percent, pct_mark);
 }
 
-static double percentage_of(unsigned long part, unsigned long total) {
+static double percentage_of(uint64_t part, uint64_t total) {
     return total == 0 ? 0.0 : 100.0 * (double)part / (double)total;
 }
 #endif
@@ -61,12 +63,18 @@ static double percentage_of(unsigned long part, unsigned long total) {
  * symbol.
  *
  */
-static unsigned long memory_absolute(const char *mem_amount, const unsigned long mem_total) {
+static uint64_t memory_absolute(const char *mem_amount, const uint64_t mem_total) {
     char *endptr;
-    unsigned long amount = strtoul(mem_amount, &endptr, 10);
+    /* A double cannot wrap around, unlike an integer with a large suffix. */
+    double amount = (double)strtoull(mem_amount, &endptr, 10);
 
-    while (endptr[0] != '\0' && isspace(endptr[0]))
+    while (endptr[0] != '\0' && isspace((unsigned char)endptr[0]))
         endptr++;
+
+    if (strchr(mem_amount, '-') != NULL) {
+        fprintf(stderr, "i3status: ignoring negative memory threshold \"%s\"\n", mem_amount);
+        return 0;
+    }
 
     switch (endptr[0]) {
         case 'T':
@@ -86,11 +94,11 @@ static unsigned long memory_absolute(const char *mem_amount, const unsigned long
             amount *= BINARY_BASE;
             break;
         case '%':
-            amount = mem_total * amount / 100;
+            amount = (double)mem_total * amount / 100;
             break;
     }
 
-    return amount;
+    return amount >= (double)UINT64_MAX ? UINT64_MAX : (uint64_t)amount;
 }
 #endif
 
@@ -102,12 +110,12 @@ void print_memory(memory_ctx_t *ctx) {
     const char *output_color = NULL;
 
     int unread_fields = 6;
-    unsigned long ram_total = 0;
-    unsigned long ram_free = 0;
-    unsigned long ram_available = 0;
-    unsigned long ram_buffers = 0;
-    unsigned long ram_cached = 0;
-    unsigned long ram_shared = 0;
+    uint64_t ram_total = 0;
+    uint64_t ram_free = 0;
+    uint64_t ram_available = 0;
+    uint64_t ram_buffers = 0;
+    uint64_t ram_cached = 0;
+    uint64_t ram_shared = 0;
 
     FILE *file = fopen("/proc/meminfo", "r");
     if (!file) {
@@ -115,17 +123,17 @@ void print_memory(memory_ctx_t *ctx) {
     }
     for (char line[128]; fgets(line, sizeof line, file);) {
         if (BEGINS_WITH(line, "MemTotal:")) {
-            ram_total = strtoul(line + strlen("MemTotal:"), NULL, 10);
+            ram_total = strtoull(line + strlen("MemTotal:"), NULL, 10);
         } else if (BEGINS_WITH(line, "MemFree:")) {
-            ram_free = strtoul(line + strlen("MemFree:"), NULL, 10);
+            ram_free = strtoull(line + strlen("MemFree:"), NULL, 10);
         } else if (BEGINS_WITH(line, "MemAvailable:")) {
-            ram_available = strtoul(line + strlen("MemAvailable:"), NULL, 10);
+            ram_available = strtoull(line + strlen("MemAvailable:"), NULL, 10);
         } else if (BEGINS_WITH(line, "Buffers:")) {
-            ram_buffers = strtoul(line + strlen("Buffers:"), NULL, 10);
+            ram_buffers = strtoull(line + strlen("Buffers:"), NULL, 10);
         } else if (BEGINS_WITH(line, "Cached:")) {
-            ram_cached = strtoul(line + strlen("Cached:"), NULL, 10);
+            ram_cached = strtoull(line + strlen("Cached:"), NULL, 10);
         } else if (BEGINS_WITH(line, "Shmem:")) {
-            ram_shared = strtoul(line + strlen("Shmem:"), NULL, 10);
+            ram_shared = strtoull(line + strlen("Shmem:"), NULL, 10);
         } else {
             continue;
         }
@@ -140,34 +148,34 @@ void print_memory(memory_ctx_t *ctx) {
     }
 
     // Values are in kB, convert them to B.
-    ram_total *= 1024UL;
-    ram_free *= 1024UL;
-    ram_available *= 1024UL;
-    ram_buffers *= 1024UL;
-    ram_cached *= 1024UL;
-    ram_shared *= 1024UL;
+    ram_total *= 1024;
+    ram_free *= 1024;
+    ram_available *= 1024;
+    ram_buffers *= 1024;
+    ram_cached *= 1024;
+    ram_shared *= 1024;
 
     if (ctx->memory_used_method == NULL)
         die("memory_used_method must not be empty");
-    unsigned long ram_used;
+    uint64_t ram_used;
     if (BEGINS_WITH(ctx->memory_used_method, "memavailable")) {
         ram_used = ram_total > ram_available ? ram_total - ram_available : 0;
     } else if (BEGINS_WITH(ctx->memory_used_method, "classical")) {
-        const unsigned long ram_unused = ram_free + ram_buffers + ram_cached;
+        const uint64_t ram_unused = ram_free + ram_buffers + ram_cached;
         ram_used = ram_total > ram_unused ? ram_total - ram_unused : 0;
     } else {
         die("Unexpected value: memory_used_method = %s", ctx->memory_used_method);
     }
 
     if (ctx->threshold_degraded) {
-        const unsigned long threshold = memory_absolute(ctx->threshold_degraded, ram_total);
+        const uint64_t threshold = memory_absolute(ctx->threshold_degraded, ram_total);
         if (ram_available < threshold) {
             output_color = "color_degraded";
         }
     }
 
     if (ctx->threshold_critical) {
-        const unsigned long threshold = memory_absolute(ctx->threshold_critical, ram_total);
+        const uint64_t threshold = memory_absolute(ctx->threshold_critical, ram_total);
         if (ram_available < threshold) {
             output_color = "color_bad";
         }

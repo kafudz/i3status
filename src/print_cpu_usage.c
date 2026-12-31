@@ -68,7 +68,7 @@ struct cpu_usage {
 /* Upper bounds which no real system reaches. They keep the array size and the
  * sums over all CPUs from overflowing on malformed input. */
 #define MAX_CPUS 65536
-#define MAX_TICKS (1LL << 44)
+#define MAX_TICKS (1LL << 43)
 
 /* Number of entries in prev_cpus and curr_cpus. */
 static int cpu_count = 0;
@@ -125,19 +125,27 @@ static bool read_proc_stat(const char *path) {
     /* One line per online CPU follows. The numbers can have gaps. */
     while (fgets(line, sizeof(line), f) != NULL && BEGINS_WITH(line, "cpu")) {
         int idx;
+        /* Kernels older than 2.6.11 report fewer than eight counters, so only
+         * the first four are required. guest time is not read because it is
+         * already part of user time. */
         long long user, nice, system, idle;
+        long long iowait = 0, irq = 0, softirq = 0, steal = 0;
         if (!isdigit((unsigned char)line[3]) ||
-            sscanf(line, "cpu%d %lld %lld %lld %lld", &idx, &user, &nice, &system, &idle) != 5 ||
+            sscanf(line, "cpu%d %lld %lld %lld %lld %lld %lld %lld %lld", &idx, &user, &nice, &system, &idle,
+                   &iowait, &irq, &softirq, &steal) < 5 ||
             idx < 0 || idx >= MAX_CPUS ||
-            !valid_ticks(user) || !valid_ticks(nice) || !valid_ticks(system) || !valid_ticks(idle))
+            !valid_ticks(user) || !valid_ticks(nice) || !valid_ticks(system) || !valid_ticks(idle) ||
+            !valid_ticks(iowait) || !valid_ticks(irq) || !valid_ticks(softirq) || !valid_ticks(steal))
             goto out;
 
         reserve_cpus(idx + 1);
         curr_cpus[idx].user = user;
         curr_cpus[idx].nice = nice;
         curr_cpus[idx].system = system;
-        curr_cpus[idx].idle = idle;
-        curr_cpus[idx].total = user + nice + system + idle;
+        /* Waiting for I/O is idle time. Stolen time counts as busy, since it
+         * was not available to this system. */
+        curr_cpus[idx].idle = idle + iowait;
+        curr_cpus[idx].total = user + nice + system + idle + iowait + irq + softirq + steal;
         curr_cpus[idx].present = true;
         found++;
     }

@@ -49,6 +49,55 @@ bool slurp(const char *filename, char *destination, int size) {
 }
 
 /*
+ * Returns how many of the first 'len' bytes of 'str' can be kept without
+ * ending in the middle of a UTF-8 character.
+ */
+size_t utf8_truncate_len(const char *str, size_t len) {
+    size_t start = len;
+    /* Step back over continuation bytes to the last lead byte. */
+    while (start > 0 && len - start < 3 && ((unsigned char)str[start - 1] & 0xC0) == 0x80)
+        start--;
+    if (start == 0)
+        return len;
+
+    const unsigned char lead = (unsigned char)str[start - 1];
+    const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    return (len - (start - 1) < need) ? start - 1 : len;
+}
+
+/*
+ * Exits unless 'format', which comes from the configuration, is safe to pass to
+ * printf() with arguments of the given types: 'f' for double, 'd' for int and
+ * 's' for a string. It may use fewer arguments than there are.
+ */
+const char *check_printf_format(const char *option, const char *format, const char *types) {
+    const char *walk = format;
+    while (walk != NULL && (walk = strchr(walk, '%')) != NULL) {
+        walk++;
+        if (*walk == '%') {
+            walk++;
+            continue;
+        }
+        walk += strspn(walk, "-+ #0'");
+        const size_t width = strspn(walk, "0123456789");
+        walk += width;
+        size_t precision = 0;
+        if (*walk == '.') {
+            walk++;
+            precision = strspn(walk, "0123456789");
+            walk += precision;
+        }
+
+        const char *allowed = *types == 'f' ? "fFeEgGaA" : *types == 'd' ? "diouxXc" : *types == 's' ? "s" : "";
+        if (width > 3 || precision > 3 || *walk == '\0' || strchr(allowed, *walk) == NULL)
+            die("i3status: invalid %s: \"%s\"\n", option, format);
+        types++;
+        walk++;
+    }
+    return format;
+}
+
+/*
  * This function resolves ~ in pathnames.
  * It may resolve wildcards in the first part of the path, but if no match
  * or multiple matches are found, it just returns a copy of path as given.
