@@ -206,7 +206,7 @@ void print_eth_info(eth_info_ctx_t *ctx) {
     print_eth_speed(string_speed, interface);
     snprintf(string_interface, STRING_SIZE, "%s", interface);
 
-out: {
+out : {
     char *formatted = format_placeholders(format, &placeholders[0], num);
     OUTPUT_FORMATTED;
     free(formatted);

@@ -170,12 +170,39 @@ static void update_default_sink(pa_context *c) {
     pulseaudio_free_operation(c, o);
 }
 
+/* Drops what is cached for a sink which no longer exists, and redraws. */
+static void forget_sink(uint32_t idx) {
+    bool found = false;
+
+    pthread_mutex_lock(&pulse_mutex);
+    index_info_t *entry = TAILQ_FIRST(&cached_info);
+    while (entry != NULL) {
+        index_info_t *next = TAILQ_NEXT(entry, entries);
+        if (entry->idx == idx) {
+            TAILQ_REMOVE(&cached_info, entry, entries);
+            free(entry->name);
+            free(entry);
+            found = true;
+        }
+        entry = next;
+    }
+    pthread_mutex_unlock(&pulse_mutex);
+
+    if (found)
+        pthread_kill(main_thread, SIGUSR1);
+}
+
 static void subscribe_cb(pa_context *c, pa_subscription_event_type_t t,
                          uint32_t idx, void *userdata) {
-    if ((t & PA_SUBSCRIPTION_EVENT_TYPE_MASK) != PA_SUBSCRIPTION_EVENT_CHANGE)
-        return;
+    const pa_subscription_event_type_t type = t & PA_SUBSCRIPTION_EVENT_TYPE_MASK;
     pa_subscription_event_type_t facility =
         t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK;
+    if (type == PA_SUBSCRIPTION_EVENT_REMOVE && facility == PA_SUBSCRIPTION_EVENT_SINK) {
+        forget_sink(idx);
+        return;
+    }
+    if (type != PA_SUBSCRIPTION_EVENT_CHANGE)
+        return;
     switch (facility) {
         case PA_SUBSCRIPTION_EVENT_SERVER:
             /* server change event, see if the default sink changed */

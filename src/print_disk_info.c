@@ -118,7 +118,7 @@ static bool below_threshold(struct statvfs buf, const char *prefix_type, const c
                 return false;
         }
 
-        /* f_blocks/f_bfree/f_bavail are counted in f_frsize units on Linux
+            /* f_blocks/f_bfree/f_bavail are counted in f_frsize units on Linux
          * (and NetBSD), but in f_bsize units on the BSDs. The non-prefixed
          * branches above already use the matching value; keep this branch
          * consistent instead of always using f_bsize. */

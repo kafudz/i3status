@@ -1,7 +1,7 @@
 i3status(1)
 ===========
 Michael Stapelberg <michael@i3wm.org>
-v2.17, January 2027
+v2.15, August 2024
 
 == NAME
 

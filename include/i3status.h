@@ -77,8 +77,8 @@ extern char *pct_mark;
 
 /* If the order entry is just the bare module name (no title), `title` is the
  * empty string instead of pointing past the end of the entry. */
-#define CASE_SEC_TITLE(name)                                                                \
-    if (BEGINS_WITH(current, name))                                                         \
+#define CASE_SEC_TITLE(name)                                                                                       \
+    if (BEGINS_WITH(current, name))                                                                                \
     with(const char *, title, current[strlen(name)] == '\0' ? current + strlen(name) : current + strlen(name) + 1) \
         with(cfg_t *, sec, cfg_section = cfg_gettsec(cfg, name, title)) if (sec != NULL)
 

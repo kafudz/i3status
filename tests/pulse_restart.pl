@@ -1,5 +1,6 @@
 #!/usr/bin/env perl
-# Restarts a private PulseAudio server under a running i3status. Skipped (exit
+# Removes sinks from and restarts a private PulseAudio server under a running
+# i3status. Skipped (exit
 # 77) if no server can be started or i3status is built without PulseAudio.
 use strict;
 use warnings;
@@ -38,9 +39,14 @@ general {
     interval = 1
 }
 order += "volume m"
+order += "volume usb"
 volume m {
     format = "%volume"
     device = "pulse"
+}
+volume usb {
+    format = "%volume"
+    device = "pulse:usb"
 }
 CONF
 close($conf);
@@ -66,12 +72,28 @@ sub wait_for {
     return 0;
 }
 
-my $ok = wait_for('30%', 'initial volume');
+sub add_sink {
+    my ($volume) = @_;
+    my $module = `pactl load-module module-null-sink sink_name=usb`;
+    chomp($module);
+    system("pactl set-sink-volume usb $volume%");
+    return $module;
+}
+
+# A sink which is not there is shown as 0%.
+my $ok = wait_for('30% | 0%', 'initial volume');
+for my $volume (40, 85) {
+    last unless $ok;
+    my $module = add_sink($volume);
+    $ok = wait_for("30% | $volume%", "sink added at $volume%");
+    system("pactl unload-module $module");
+    $ok &&= wait_for('30% | 0%', 'sink removed');
+}
 for my $volume (70, 40, 90) {
     last unless $ok;
     stop_server();
     sleep 2;
-    $ok = start_server($volume) && wait_for("$volume%", "restart to $volume%");
+    $ok = start_server($volume) && wait_for("$volume% | 0%", "restart to $volume%");
 }
 kill('TERM', $pid);
 close($out);

@@ -6,7 +6,8 @@
 static char *strndup(const char *s, size_t n) {
     size_t len = strnlen(s, n);
     char *out = malloc(len + 1);
-    if (!out) return NULL;
+    if (!out)
+        return NULL;
     memcpy(out, s, len);
     out[len] = '\0';
     return out;

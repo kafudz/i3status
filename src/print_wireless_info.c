@@ -79,7 +79,7 @@
 #define WIRELESS_INFO_FLAG_HAS_NOISE (1 << 3)
 #define WIRELESS_INFO_FLAG_HAS_FREQUENCY (1 << 4)
 
-#define PERCENT_VALUE(value, total) ((int)((value) * 100 / (float)(total) + 0.5f))
+#define PERCENT_VALUE(value, total) ((int)((value)*100 / (float)(total) + 0.5f))
 
 typedef struct {
     int flags;
@@ -640,8 +640,7 @@ void print_wireless_info(wireless_info_ctx_t *ctx) {
         {.name = "%essid", .value = string_essid},
         {.name = "%frequency", .value = string_frequency},
         {.name = "%ip", .value = string_ip},
-        {.name = "%bitrate", .value = string_bitrate}
-    };
+        {.name = "%bitrate", .value = string_bitrate}};
 
     const size_t num = sizeof(placeholders) / sizeof(placeholder_t);
     char *formatted = format_placeholders(walk, &placeholders[0], num);
