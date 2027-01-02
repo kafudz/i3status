@@ -100,6 +100,30 @@ if ($colored !~ m{^<fc=#00FF00>xxa(\xc3\xa9)+</fc>\n$}) {
     $failed = 1;
 }
 
+# Settings without effect are reported, but i3status keeps running.
+sub warned {
+    my ($module, $settings, $pattern) = @_;
+    write_file('conf', qq(general { output_format = "none" }\norder += "$module"\n$module {\n$settings\n}\n));
+    my $got = `timeout 10 '$i3status' --run-once -c '$dir/conf' 2>&1`;
+    return if $? == 0 && $got =~ $pattern;
+    print "$module $settings: no warning (status $?): $got\n";
+    $failed = 1;
+}
+warned('memory', 'threshold_critical = "10X"', qr/invalid threshold_critical/);
+warned('memory', 'unit = "parsec"', qr/unknown memory unit/);
+warned('memory', 'decimals = 99', qr/outside 0 to 4/);
+warned('read_file x', qq(max_characters = -1\npath = "$dir/text"), qr/outside 0 to 4095/);
+
+check('missing file', 'read_file x', qq(format_bad = "bad %errno"\npath = "$dir/none"), 'bad 2');
+write_file('nul', "ab\0cd");
+check('NUL byte ends the content', 'read_file x', qq(format = "%content"\npath = "$dir/nul"), 'ab');
+write_file('secret', 'x');
+chmod(0, "$dir/secret");
+# root can read the file anyway.
+if (!-r "$dir/secret") {
+    check('permission denied', 'read_file x', qq(format_bad = "bad %errno"\npath = "$dir/secret"), 'bad 13');
+}
+
 sub rejected {
     my ($name, $config) = @_;
     write_file('conf', $config);

@@ -20,6 +20,7 @@ extern markup_format_t markup_format;
 extern char *pct_mark;
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <confuse.h>
 #include <time.h>
 #include <yajl/yajl_gen.h>
@@ -471,6 +472,15 @@ typedef struct {
 } memory_ctx_t;
 
 void print_memory(memory_ctx_t *ctx);
+
+#if defined(__linux__)
+/* Values of /proc/meminfo in bytes. */
+struct meminfo {
+    uint64_t total, free, available, buffers, cached, shared;
+};
+bool read_meminfo(FILE *file, struct meminfo *info);
+bool parse_memory_threshold(const char *str, uint64_t mem_total, uint64_t *result);
+#endif
 
 typedef struct {
     yajl_gen json_gen;

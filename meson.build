@@ -261,6 +261,18 @@ run_tests = custom_target(
 
 perl = find_program('perl')
 if meson.version().version_compare('>=0.46.0')
+  if host_os == 'linux'
+    test(
+      'memory',
+      executable(
+        'test_mem',
+        ['tests/test_mem.c', 'src/print_mem.c', 'src/format_placeholders.c', 'src/output.c', 'src/general.c'],
+        include_directories: inc,
+        dependencies: i3status_deps,
+        build_by_default: false,
+      ),
+    )
+  endif
   test(
     'ddate',
     executable(

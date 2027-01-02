@@ -34,6 +34,9 @@ cached_info =
 static pthread_mutex_t pulse_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void pulseaudio_error_log(pa_context *c) {
+    /* Not every failed call sets an error, "OK" would only fill the log. */
+    if (pa_context_errno(c) == PA_OK)
+        return;
     fprintf(stderr,
             "i3status: PulseAudio: %s\n",
             pa_strerror(pa_context_errno(c)));

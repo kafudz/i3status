@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <yajl/yajl_gen.h>
 #include <yajl/yajl_version.h>
 #include "i3status.h"
@@ -54,51 +56,97 @@ static double percentage_of(uint64_t part, uint64_t total) {
 
 #if defined(__linux__)
 /*
- * Convert a string to its absolute representation based on the total
- * memory of `mem_total`.
- *
- * The string can contain any percentage values, which then return a
- * the value of `mem_amount` in relation to `mem_total`.
- * Alternatively an absolute value can be given, suffixed with an iec
- * symbol.
- *
+ * Converts a threshold to bytes. Accepted are a number, optionally with a
+ * decimal point, followed by nothing (bytes), a percent sign (of 'mem_total')
+ * or an iec symbol such as K, MiB or GB. Returns false for anything else.
+ * The decimal point is not locale dependent.
  */
-static uint64_t memory_absolute(const char *mem_amount, const uint64_t mem_total) {
-    char *endptr;
+bool parse_memory_threshold(const char *str, uint64_t mem_total, uint64_t *result) {
+    static const char digits[] = "0123456789";
+    const char *walk = str + strspn(str, " \t");
+
+    size_t len = strspn(walk, digits);
+    if (len == 0)
+        return false;
+
     /* A double cannot wrap around, unlike an integer with a large suffix. */
-    double amount = (double)strtoull(mem_amount, &endptr, 10);
-
-    while (endptr[0] != '\0' && isspace((unsigned char)endptr[0]))
-        endptr++;
-
-    if (strchr(mem_amount, '-') != NULL) {
-        fprintf(stderr, "i3status: ignoring negative memory threshold \"%s\"\n", mem_amount);
-        return 0;
+    double amount = 0;
+    for (; len > 0; len--)
+        amount = amount * 10 + (*walk++ - '0');
+    if (*walk == '.') {
+        walk++;
+        double scale = 1;
+        for (len = strspn(walk, digits); len > 0; len--)
+            amount += (*walk++ - '0') * (scale /= 10);
     }
+    walk += strspn(walk, " \t");
 
-    switch (endptr[0]) {
-        case 'T':
-        case 't':
+    static const char symbols[] = "KMGT";
+    const char *symbol = (*walk != '\0') ? strchr(symbols, toupper((unsigned char)*walk)) : NULL;
+    if (*walk == '%') {
+        amount = (double)mem_total * amount / 100;
+        walk++;
+    } else if (symbol != NULL) {
+        for (ptrdiff_t i = 0; i <= symbol - symbols; i++)
             amount *= BINARY_BASE;
-            /* fall-through */
-        case 'G':
-        case 'g':
-            amount *= BINARY_BASE;
-            /* fall-through */
-        case 'M':
-        case 'm':
-            amount *= BINARY_BASE;
-            /* fall-through */
-        case 'K':
-        case 'k':
-            amount *= BINARY_BASE;
-            break;
-        case '%':
-            amount = (double)mem_total * amount / 100;
-            break;
+        walk++;
+        if (*walk == 'i' || *walk == 'I')
+            walk++;
+        if (*walk == 'b' || *walk == 'B')
+            walk++;
+    } else if (*walk == 'b' || *walk == 'B') {
+        walk++;
     }
+    if (walk[strspn(walk, " \t")] != '\0')
+        return false;
 
-    return amount >= (double)UINT64_MAX ? UINT64_MAX : (uint64_t)amount;
+    *result = amount >= (double)UINT64_MAX ? UINT64_MAX : (uint64_t)amount;
+    return true;
+}
+
+/*
+ * Reads the values (converted to bytes) from a file in the format of
+ * /proc/meminfo. Returns false if one is missing or malformed.
+ */
+bool read_meminfo(FILE *file, struct meminfo *info) {
+    const struct {
+        const char *name;
+        uint64_t *value;
+    } fields[] = {
+        {"MemTotal:", &info->total},
+        {"MemFree:", &info->free},
+        {"MemAvailable:", &info->available},
+        {"Buffers:", &info->buffers},
+        {"Cached:", &info->cached},
+        {"Shmem:", &info->shared},
+    };
+    const unsigned int all = (1U << (sizeof(fields) / sizeof(fields[0]))) - 1;
+    unsigned int found = 0;
+
+    for (char line[128]; found != all && fgets(line, sizeof line, file);) {
+        for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+            if (!BEGINS_WITH(line, fields[i].name))
+                continue;
+            const char *walk = line + strlen(fields[i].name);
+            walk += strspn(walk, " \t");
+            /* strtoull() would silently accept a sign or an empty value. */
+            if (!isdigit((unsigned char)*walk))
+                return false;
+            char *end;
+            errno = 0;
+            const unsigned long long kib = strtoull(walk, &end, 10);
+            if (errno != 0 || kib > UINT64_MAX / 1024 || (*end != ' ' && *end != '\n'))
+                return false;
+            *fields[i].value = (uint64_t)kib * 1024;
+            found |= 1U << i;
+        }
+    }
+    return found == all && info->total > 0;
+}
+
+/* Subtracts without wrapping around below zero. */
+static uint64_t minus(uint64_t a, uint64_t b) {
+    return a > b ? a - b : 0;
 }
 #endif
 
@@ -109,74 +157,42 @@ void print_memory(memory_ctx_t *ctx) {
     const char *selected_format = (ctx->format != NULL) ? ctx->format : "";
     const char *output_color = NULL;
 
-    int unread_fields = 6;
-    uint64_t ram_total = 0;
-    uint64_t ram_free = 0;
-    uint64_t ram_available = 0;
-    uint64_t ram_buffers = 0;
-    uint64_t ram_cached = 0;
-    uint64_t ram_shared = 0;
-
+    struct meminfo info = {0};
     FILE *file = fopen("/proc/meminfo", "r");
     if (!file) {
         goto error;
     }
-    for (char line[128]; fgets(line, sizeof line, file);) {
-        if (BEGINS_WITH(line, "MemTotal:")) {
-            ram_total = strtoull(line + strlen("MemTotal:"), NULL, 10);
-        } else if (BEGINS_WITH(line, "MemFree:")) {
-            ram_free = strtoull(line + strlen("MemFree:"), NULL, 10);
-        } else if (BEGINS_WITH(line, "MemAvailable:")) {
-            ram_available = strtoull(line + strlen("MemAvailable:"), NULL, 10);
-        } else if (BEGINS_WITH(line, "Buffers:")) {
-            ram_buffers = strtoull(line + strlen("Buffers:"), NULL, 10);
-        } else if (BEGINS_WITH(line, "Cached:")) {
-            ram_cached = strtoull(line + strlen("Cached:"), NULL, 10);
-        } else if (BEGINS_WITH(line, "Shmem:")) {
-            ram_shared = strtoull(line + strlen("Shmem:"), NULL, 10);
-        } else {
-            continue;
-        }
-        if (--unread_fields == 0) {
-            break;
-        }
-    }
+    const bool valid = read_meminfo(file, &info);
     fclose(file);
-
-    if (unread_fields > 0) {
+    if (!valid) {
         goto error;
     }
-
-    // Values are in kB, convert them to B.
-    ram_total *= 1024;
-    ram_free *= 1024;
-    ram_available *= 1024;
-    ram_buffers *= 1024;
-    ram_cached *= 1024;
-    ram_shared *= 1024;
+    const uint64_t ram_total = info.total;
+    const uint64_t ram_free = info.free;
+    const uint64_t ram_available = info.available;
+    const uint64_t ram_shared = info.shared;
 
     if (ctx->memory_used_method == NULL)
         die("memory_used_method must not be empty");
     uint64_t ram_used;
     if (BEGINS_WITH(ctx->memory_used_method, "memavailable")) {
-        ram_used = ram_total > ram_available ? ram_total - ram_available : 0;
+        ram_used = minus(ram_total, ram_available);
     } else if (BEGINS_WITH(ctx->memory_used_method, "classical")) {
-        const uint64_t ram_unused = ram_free + ram_buffers + ram_cached;
-        ram_used = ram_total > ram_unused ? ram_total - ram_unused : 0;
+        ram_used = minus(minus(minus(ram_total, ram_free), info.buffers), info.cached);
     } else {
         die("Unexpected value: memory_used_method = %s", ctx->memory_used_method);
     }
 
-    if (ctx->threshold_degraded) {
-        const uint64_t threshold = memory_absolute(ctx->threshold_degraded, ram_total);
-        if (ram_available < threshold) {
+    uint64_t degraded;
+    if (ctx->threshold_degraded && parse_memory_threshold(ctx->threshold_degraded, ram_total, &degraded)) {
+        if (ram_available < degraded) {
             output_color = "color_degraded";
         }
     }
 
-    if (ctx->threshold_critical) {
-        const uint64_t threshold = memory_absolute(ctx->threshold_critical, ram_total);
-        if (ram_available < threshold) {
+    uint64_t critical;
+    if (ctx->threshold_critical && parse_memory_threshold(ctx->threshold_critical, ram_total, &critical)) {
+        if (ram_available < critical) {
             output_color = "color_bad";
         }
     }

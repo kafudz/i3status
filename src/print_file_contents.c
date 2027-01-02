@@ -32,7 +32,7 @@ void print_file_contents(file_contents_ctx_t *ctx) {
     char *buf = scalloc(max_chars + 1);
 
     char *abs_path = resolve_tilde(ctx->path);
-    int fd = open(abs_path, O_RDONLY | O_NONBLOCK);
+    int fd = open(abs_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
     /* Remember the error right away: it is what %errno and %error show, and
      * nothing that runs later may be allowed to overwrite it. */
     int saved_errno = (fd == -1) ? errno : 0;
@@ -68,7 +68,7 @@ void print_file_contents(file_contents_ctx_t *ctx) {
         START_COLOR("color_bad");
     }
 
-    // remove newline chars
+    // remove newline chars. The content ends at the first NUL byte, if any.
     char *src, *dst;
     for (src = dst = buf; *src != '\0'; src++) {
         *dst = *src;

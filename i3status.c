@@ -249,6 +249,48 @@ static char *get_default_separator() {
     return " | ";
 }
 
+/*
+ * Reports settings which will not take effect as written. This happens once at
+ * startup. i3status keeps running, so that existing configurations still work.
+ */
+static void check_config(void) {
+#if defined(__linux__)
+    static const char *const units[] = {"auto", "B", "KiB", "MiB", "GiB", "TiB"};
+    static const char *const thresholds[] = {"threshold_degraded", "threshold_critical"};
+    for (unsigned int i = 0; i < cfg_size(cfg, "memory"); i++) {
+        cfg_t *sec = cfg_getnsec(cfg, "memory", i);
+        for (size_t t = 0; t < sizeof(thresholds) / sizeof(thresholds[0]); t++) {
+            const char *value = cfg_getstr(sec, thresholds[t]);
+            uint64_t bytes;
+            if (value != NULL && *value != '\0' && !parse_memory_threshold(value, 0, &bytes))
+                fprintf(stderr, "i3status: ignoring invalid %s \"%s\"\n", thresholds[t], value);
+        }
+
+        const char *unit = cfg_getstr(sec, "unit");
+        bool known = false;
+        for (size_t u = 0; u < sizeof(units) / sizeof(units[0]); u++)
+            known |= (unit != NULL && strcasecmp(unit, units[u]) == 0);
+        if (!known)
+            fprintf(stderr, "i3status: unknown memory unit \"%s\", using auto\n", unit ? unit : "");
+
+        const long int decimals = cfg_getint(sec, "decimals");
+        if (decimals < 0 || decimals > 4)
+            fprintf(stderr, "i3status: memory decimals %ld is outside 0 to 4\n", decimals);
+    }
+#endif
+    for (unsigned int i = 0; i < cfg_size(cfg, "read_file"); i++) {
+        const long int max_chars = cfg_getint(cfg_getnsec(cfg, "read_file", i), "max_characters");
+        if (max_chars < 0 || max_chars > 4095)
+            fprintf(stderr, "i3status: max_characters %ld is outside 0 to 4095\n", max_chars);
+    }
+}
+
+/* Narrows a setting to the allowed range. */
+static int clamp_setting(long int value, int max) {
+    return value < 0 ? 0 : value > max ? max
+                                       : (int)value;
+}
+
 int main(int argc, char *argv[]) {
     unsigned int j;
 
@@ -658,6 +700,8 @@ int main(int argc, char *argv[]) {
     if ((general_socket = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
         die("Could not create socket\n");
 
+    check_config();
+
     const long int configured_interval = cfg_getint(cfg_general, "interval");
     const int interval = (int)configured_interval;
     if (configured_interval <= 0 || configured_interval > INT_MAX) {
@@ -889,7 +933,7 @@ int main(int argc, char *argv[]) {
                     .threshold_critical = cfg_getstr(sec, "threshold_critical"),
                     .memory_used_method = cfg_getstr(sec, "memory_used_method"),
                     .unit = cfg_getstr(sec, "unit"),
-                    .decimals = cfg_getint(sec, "decimals"),
+                    .decimals = clamp_setting(cfg_getint(sec, "decimals"), 4),
                 };
                 print_memory(&ctx);
                 SEC_CLOSE_MAP;
@@ -1021,7 +1065,7 @@ int main(int argc, char *argv[]) {
                     .path = cfg_getstr(sec, "path"),
                     .format = cfg_getstr(sec, "format"),
                     .format_bad = cfg_getstr(sec, "format_bad"),
-                    .max_chars = cfg_getint(sec, "max_characters"),
+                    .max_chars = clamp_setting(cfg_getint(sec, "max_characters"), 4095),
                 };
                 print_file_contents(&ctx);
                 SEC_CLOSE_MAP;
