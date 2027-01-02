@@ -220,11 +220,13 @@ static void subscribe_cb(pa_context *c, pa_subscription_event_type_t t,
 }
 
 /*
- * Drops the context and everything learned through it, so that nothing from the
- * old server is reported once we are connected to a new one. Runs in the
- * PulseAudio thread.
+ * Drops everything learned through the current context, so that nothing from
+ * an old server is reported once we are connected to a new one. Does not touch
+ * the context itself: this is also called from the context's state callback,
+ * where unreffing the context is not safe. The main thread unrefs the context
+ * while holding the main loop lock.
  */
-static void discard_context(void) {
+static void reset_pulse_state(void) {
     context_ready = false;
     default_sink_idx = DEFAULT_SINK_INDEX;
 
@@ -236,11 +238,6 @@ static void discard_context(void) {
         free(entry);
     }
     pthread_mutex_unlock(&pulse_mutex);
-
-    if (context != NULL) {
-        pa_context_unref(context);
-        context = NULL;
-    }
 }
 
 static void context_state_callback(pa_context *c, void *userdata) {
@@ -255,9 +252,9 @@ static void context_state_callback(pa_context *c, void *userdata) {
 
         case PA_CONTEXT_TERMINATED:
         case PA_CONTEXT_FAILED:
-            /* The context is gone for good. Drop it so the next interval can
-             * create a fresh one. */
-            discard_context();
+            /* The context is gone for good. The main thread drops and recreates
+             * it on the next interval. */
+            reset_pulse_state();
             break;
 
         case PA_CONTEXT_READY: {
@@ -376,6 +373,15 @@ bool pulse_initialize(void) {
     const bool locked = mainloop_thread_running;
     if (locked)
         pa_threaded_mainloop_lock(main_loop);
+    if (context != NULL) {
+        const pa_context_state_t state = pa_context_get_state(context);
+        if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED ||
+            state == PA_CONTEXT_UNCONNECTED) {
+            reset_pulse_state();
+            pa_context_unref(context);
+            context = NULL;
+        }
+    }
     const bool connected = (context != NULL) || connect_context();
     if (locked)
         pa_threaded_mainloop_unlock(main_loop);
@@ -415,9 +421,11 @@ static bool connect_context(void) {
                                   NULL);
     if (pa_context_connect(context,
                            NULL,
-                           PA_CONTEXT_NOFAIL | PA_CONTEXT_NOAUTOSPAWN,
+                           PA_CONTEXT_NOAUTOSPAWN,
                            NULL) < 0) {
-        pulseaudio_error_log(context);
+        /* No server running is a normal state; retry silently next interval. */
+        if (pa_context_errno(context) != PA_ERR_CONNECTIONREFUSED)
+            pulseaudio_error_log(context);
         /* Do not keep a half-initialised context around: otherwise every
          * later call takes the `context != NULL` path and never retries. */
         pa_context_unref(context);
