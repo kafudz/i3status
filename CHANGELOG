@@ -1,9 +1,14 @@
-unreleased
+2027-01-02 i3status 2.18
 
- • add NetworkManager module (D-Bus based, optional libdbus-1 dependency)
- • cpu_usage: handle offline, hotplugged and sparsely numbered CPUs
- • cpu_usage: never report values outside 0-100% after counter resets
- • cpu_usage: fix build on OpenBSD (missing struct member)
+ • pulseaudio: forget the volume of removed sinks
+ • memory: parse thresholds strictly, support decimals such as 1.5G
+ • memory: reject malformed /proc/meminfo values
+ • config: warn about memory and read_file settings which have no effect
+ • pulseaudio: do not log "OK" as an error
+ • harden parsing and arithmetic against malformed input, overflows and memory leaks
+
+2027-01-01 i3status 2.17
+
  • battery: saturate out-of-range values instead of overflowing
  • battery: do not use the configured path as a format string
  • battery: fix use of a closed descriptor on NetBSD
@@ -14,14 +19,20 @@ unreleased
  • do not split UTF-8 characters when truncating output
  • read_file: read until end of file instead of only once
  • pulseaudio: fix crash and stale volume after a server restart
- • pulseaudio: forget the volume of removed sinks
  • keep the closing color tag when output is truncated
  • battery: fix charge rate on NetBSD
  • ddate: show "St. Tib's Day" only on St. Tib's Day
- • memory: parse thresholds strictly, support decimals such as 1.5G
- • memory: reject malformed /proc/meminfo values
- • config: warn about memory and read_file settings which have no effect
- • pulseaudio: do not log "OK" as an error
+ • tests: add robustness tests
+
+2027-01-01 i3status 2.16
+
+ • add brightness module
+ • add NetworkManager module (D-Bus based, optional libdbus-1 dependency)
+ • volume: add %icon placeholder with per-level icons
+ • fix memory-safety, signal-handling and parsing bugs across modules
+ • cpu_usage: handle offline, hotplugged and sparsely numbered CPUs
+ • cpu_usage: never report values outside 0-100% after counter resets
+ • cpu_usage: fix build on OpenBSD (missing struct member)
  • meson: build i3status before running tests
  • ci: no longer ignore failures of the sanitizer build
 
