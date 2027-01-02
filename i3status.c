@@ -574,6 +574,9 @@ int main(int argc, char *argv[]) {
 
     memset(&action, 0, sizeof(struct sigaction));
     action.sa_handler = sigusr1;
+    /* Without this, a refresh arriving while we are blocked on a slow reader
+     * makes the write fail. nanosleep() is interrupted either way. */
+    action.sa_flags = SA_RESTART;
     sigaction(SIGUSR1, &action, NULL);
 
     if (setlocale(LC_ALL, "") == NULL)
@@ -1087,7 +1090,13 @@ int main(int argc, char *argv[]) {
         }
 
         printf("\n");
-        fflush(stdout);
+        /* A closed pipe normally raises SIGPIPE. Other errors, such as a full
+         * disk, would otherwise go unnoticed forever. */
+        if ((fflush(stdout) == EOF || ferror(stdout)) && !exit_upon_signal) {
+            fprintf(stderr, "i3status: cannot write output: %s\n", strerror(errno));
+            /* Skip the exit handlers, which would write to stdout again. */
+            _exit(1);
+        }
 
         if (run_once) {
             break;

@@ -20,32 +20,48 @@
     }
 
 /*
- * Reads (size - 1) bytes into the destination buffer from filename,
- * and null-terminate it.
- *
- * On success, true is returned. Otherwise, false is returned and the content
- * of destination is left untouched.
+ * Reads up to (size - 1) bytes from filename into the destination buffer and
+ * NUL-terminates it. Returns the number of bytes, or -1 on failure. The
+ * destination is left untouched if nothing could be read at all, and is empty
+ * if reading failed later.
  *
  */
-bool slurp(const char *filename, char *destination, int size) {
-    int fd;
-
+ssize_t slurp_len(const char *filename, char *destination, int size) {
     /* We need at least one byte for the trailing 0 byte */
     if (size < 1)
-        return false;
+        return -1;
 
-    if ((fd = open(filename, O_RDONLY)) == -1)
-        return false;
+    /* O_NONBLOCK: a FIFO without a writer must not stall the whole bar. */
+    const int fd = open(filename, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+    if (fd == -1)
+        return -1;
 
-    ssize_t n;
-    do {
-        n = read(fd, destination, size - 1);
-    } while (n == -1 && errno == EINTR);
-    if (n != -1)
-        destination[n] = '\0';
+    ssize_t used = 0;
+    while (used < size - 1) {
+        const ssize_t n = read(fd, destination + used, size - 1 - used);
+        if (n > 0) {
+            used += n;
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            if (used > 0)
+                destination[0] = '\0';
+            used = -1;
+            break;
+        }
+    }
+    if (used >= 0)
+        destination[used] = '\0';
     (void)close(fd);
 
-    return n != -1;
+    return used;
+}
+
+/*
+ * Like slurp_len(), for callers which do not need the length.
+ */
+bool slurp(const char *filename, char *destination, int size) {
+    return slurp_len(filename, destination, size) >= 0;
 }
 
 /*

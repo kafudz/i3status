@@ -124,6 +124,80 @@ if (!-r "$dir/secret") {
     check('permission denied', 'read_file x', qq(format_bad = "bad %errno"\npath = "$dir/secret"), 'bad 13');
 }
 
+sub run_watch {
+    my ($name, $pidfile, $expected) = @_;
+    check("run_watch $name", 'run_watch x', qq(format = "%status"\npidfile = "$pidfile"), $expected);
+}
+write_file('pid-ok', "  $$\n");
+write_file('pid-empty', '');
+write_file('pid-negative', "-1\n");
+write_file('pid-zero', "0\n");
+write_file('pid-junk', "$$ x\n");
+write_file('pid-huge', "99999999999999999999\n");
+write_file('pid-long', $$ . ' ' x 100 . "x\n");
+write_file('pid-nul', "$$\0x");
+run_watch('valid', "$dir/pid-ok", 'yes');
+run_watch($_, "$dir/pid-$_", 'no') for qw(empty negative zero junk huge long nul);
+run_watch('missing', "$dir/pid-none", 'no');
+run_watch('directory', $dir, 'no');
+run_watch('FIFO', "$dir/fifo", 'no');
+write_file('multi1', "junk\n");
+write_file('multi2', "$$\n");
+run_watch('later match is valid', "$dir/multi*", 'yes');
+check('run_watch without pidfile', 'run_watch x', 'format = "%status"', 'no');
+
+# A write error must end the program instead of being ignored.
+if (-w '/dev/full') {
+    write_file('conf', qq(general { output_format = "none"\n interval = 1 }\norder += "read_file x"\nread_file x { path = "$dir/text" }\n));
+    system("timeout 10 '$i3status' -c '$dir/conf' >/dev/full 2>'$dir/err'");
+    if ($? >> 8 != 1) {
+        print "write error: status $?\n";
+        $failed = 1;
+    }
+}
+
+# Refresh signals while the reader is slow must neither lose output nor end it.
+if ($^O eq 'linux') {
+    write_file('big', 'y' x 4000);
+    write_file('conf', qq(general { output_format = "none"\n interval = 1 }\norder += "read_file x"\n)
+        . qq(read_file x { format = "%content"\n max_characters = 4000\n path = "$dir/big" }\n));
+    pipe(my $reader, my $writer) or die "pipe: $!";
+    # F_SETPIPE_SZ, so that the second line already blocks.
+    fcntl($writer, 1031, 4096) or die "fcntl: $!";
+    my $pid = fork() // die "fork: $!";
+    if ($pid == 0) {
+        close($reader);
+        open(STDOUT, '>&', $writer) or die;
+        exec($i3status, '-c', "$dir/conf") or die;
+    }
+    close($writer);
+    sleep(2);
+    for (1 .. 5) {
+        kill('USR1', $pid);
+        select(undef, undef, undef, 0.1);
+    }
+    local $SIG{ALRM} = sub { kill('KILL', $pid); die "timeout reading output\n" };
+    alarm(20);
+    for (1 .. 5) {
+        my $line = <$reader>;
+        next if defined($line) && $line eq ('y' x 4000) . "\n";
+        print "output lost after SIGUSR1: got ", length($line // ''), " bytes\n";
+        $failed = 1;
+        last;
+    }
+    alarm(0);
+    # A reader which goes away ends the program.
+    close($reader);
+    $SIG{ALRM} = sub { kill('KILL', $pid); };
+    alarm(10);
+    waitpid($pid, 0);
+    alarm(0);
+    if ($? >> 8 != 1) {
+        print "closed pipe: status $?\n";
+        $failed = 1;
+    }
+}
+
 sub rejected {
     my ($name, $config) = @_;
     write_file('conf', $config);
@@ -144,6 +218,8 @@ rejected('huge interval', qq(general {\n output_format = "none"\n interval = 429
 if (my $shim = shift) {
     write_file('short', "0123456789\n");
     local $ENV{LD_PRELOAD} = $shim;
+    write_file('pid-short', "$$\n");
+    run_watch('short and interrupted reads', "$dir/pid-short", 'yes');
     check('short and interrupted reads', 'read_file x',
           qq(format = "%content"\npath = "$dir/short"), '0123456789');
 }

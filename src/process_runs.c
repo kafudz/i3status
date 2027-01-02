@@ -54,21 +54,34 @@ static bool pid_buffer_runs(const char *pidbuf) {
  *
  */
 bool process_runs(const char *path) {
-    static char pidbuf[16];
+    /* Room for a 64 bit PID and some whitespace. */
+    char pidbuf[64];
     glob_t globbuf;
-    memset(pidbuf, 0, sizeof(pidbuf));
     memset(&globbuf, 0, sizeof(globbuf));
 
     if (path == NULL)
         return false;
 
-    if (glob(path, GLOB_NOCHECK | GLOB_TILDE, NULL, &globbuf) != 0)
-        die("glob() failed\n");
+    /* A failure must not take down the whole bar. It is reported once, as
+     * this runs on every update. */
+    static bool glob_failed = false;
+    const int result = glob(path, GLOB_NOCHECK | GLOB_TILDE, NULL, &globbuf);
+    if (result != 0) {
+        if (!glob_failed && result != GLOB_NOMATCH)
+            fprintf(stderr, "i3status: glob(\"%s\") failed: %s\n", path,
+                    result == GLOB_NOSPACE ? "out of memory" : "read error");
+        glob_failed = true;
+        globfree(&globbuf);
+        return false;
+    }
 
     bool running = false;
     for (size_t i = 0; i < globbuf.gl_pathc && !running; i++) {
         /* A file we cannot read (e.g. a stale one) must not hide the others. */
-        if (!slurp(globbuf.gl_pathv[i], pidbuf, sizeof(pidbuf)))
+        const ssize_t len = slurp_len(globbuf.gl_pathv[i], pidbuf, sizeof(pidbuf));
+        /* A full buffer means the file may be longer than what was read, and a
+         * NUL byte would hide the rest of it. Neither is a PID. */
+        if (len < 0 || len >= (ssize_t)sizeof(pidbuf) - 1 || strlen(pidbuf) != (size_t)len)
             continue;
         running = pid_buffer_runs(pidbuf);
     }

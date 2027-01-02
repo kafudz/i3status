@@ -242,6 +242,7 @@ struct min_width {
 char *skip_character(char *input, char character, int amount);
 
 void die(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
+ssize_t slurp_len(const char *filename, char *destination, int size);
 bool slurp(const char *filename, char *destination, int size);
 size_t utf8_truncate_len(const char *str, size_t len);
 const char *check_printf_format(const char *option, const char *format, const char *types);

@@ -6,7 +6,7 @@
 project(
   'i3status',
   'c',
-  version: '2.18',
+  version: '2.15',
   default_options: [
     'c_std=c11',
     'warning_level=1',  # enable all warnings (-Wall)
@@ -261,6 +261,16 @@ run_tests = custom_target(
 
 perl = find_program('perl')
 if meson.version().version_compare('>=0.46.0')
+  test(
+    'process',
+    executable(
+      'test_process',
+      ['tests/test_process.c', 'src/general.c', 'src/output.c'],
+      include_directories: inc,
+      dependencies: i3status_deps,
+      build_by_default: false,
+    ),
+  )
   if host_os == 'linux'
     test(
       'memory',

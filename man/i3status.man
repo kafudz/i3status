@@ -1,7 +1,7 @@
 i3status(1)
 ===========
 Michael Stapelberg <michael@i3wm.org>
-v2.18, January 2027
+v2.15, August 2024
 
 == NAME
 
@@ -308,6 +308,9 @@ is valid (that is, if the process is running). You can use this to check if
 a specific application, such as a VPN client or your DHCP client is running.
 There also is an option +format_down+. You can hide the output with
 +format_down=""+.
+
+The check is best effort. The process may exit right after it was checked, and
+its PID may have been reused by an unrelated program.
 
 *Example order*: +run_watch DHCP+
 

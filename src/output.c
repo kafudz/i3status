@@ -92,7 +92,8 @@ void reset_cursor(void) {
  */
 static bool append_whole(char *buffer, size_t size, size_t *pos, const char *str) {
     const size_t len = strlen(str);
-    if (*pos + len >= size) {
+    /* Compare against the remaining room, which cannot wrap around. */
+    if (*pos >= size || len > size - *pos - 1) {
         return false;
     }
     memcpy(&buffer[*pos], str, len);
@@ -108,6 +109,9 @@ static bool append_whole(char *buffer, size_t size, size_t *pos, const char *str
  *
  * The result is always NUL-terminated and is truncated at an entity boundary,
  * so it never ends in a half-written entity such as "&am".
+ *
+ * Bytes which are not valid UTF-8 are passed through unchanged. Only when the
+ * text has to be truncated, an incomplete sequence at the cut is dropped.
  *
  */
 void maybe_escape_markup(const char *text, char *buffer, size_t size) {
