@@ -22,6 +22,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # On tag pushes actions/checkout can create a lightweight local tag even
+      # when GitHub stores an annotated tag. Re-fetch tags so the sync action
+      # compares the same tag object.
+      - name: Fetch annotated tags
+        run: git fetch --force --tags origin
+
       - uses: FahimFBA/github-to-gitlab-sync@v1
         with:
           gitlab-token: ${{ secrets.GITLAB_TOKEN }}
