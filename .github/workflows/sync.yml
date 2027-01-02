@@ -30,4 +30,6 @@ jobs:
           sync-tags: true
           # Keep GitLab-only branches/tags; enable only if this is a strict mirror.
           prune: false
-          force: true
+          # GitLab's protected main branch rejects force pushes. Mirrored refs
+          # should only be fast-forwarded, never rewritten.
+          force: false
